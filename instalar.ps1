@@ -21,7 +21,7 @@ $fs = [IO.File]::Create("$build\icone.ico"); $ico.Save($fs); $fs.Close()
 & "$fw\csc.exe" /nologo /target:winexe /optimize+ /out:"$build\MonitorBateria.exe" /win32icon:"$build\icone.ico" `
     /r:"$wpf\PresentationFramework.dll" /r:"$wpf\PresentationCore.dll" /r:"$wpf\WindowsBase.dll" /r:"$fw\System.Xaml.dll" `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll `
-    "$src\App.cs" "$src\Devices.cs" "$src\Hid.cs" "$src\Config.cs" "$src\Barra.cs"
+    "$src\App.cs" "$src\Devices.cs" "$src\Hid.cs" "$src\Config.cs" "$src\Barra.cs" "$src\Bluetooth.cs"
 if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar" }
 
 $p = Start-Process "$build\MonitorBateria.exe" -ArgumentList '--teste' -Wait -PassThru

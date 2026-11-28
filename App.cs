@@ -58,7 +58,8 @@ namespace MonitorBateria {
     class Bandeja : IDisposable {
         readonly Application app;
         readonly Forms.NotifyIcon icone = new Forms.NotifyIcon();
-        readonly List<Dispositivo> dispositivos = new List<Dispositivo> { new MouseAttackShark(), new FoneMchoseV9Pro() };
+        readonly List<Dispositivo> dispositivos = new List<Dispositivo> { new MouseAttackShark(), new FoneMchoseV9Pro(),
+            new Logitech(1), new Logitech(2), new Logitech(3), new Logitech(4), new Logitech(5), new Logitech(6), new Logitech(0xFF) };
         readonly HashSet<Dispositivo> avisados = new HashSet<Dispositivo>();
         readonly Painel painel;
         readonly BarraTarefas barra;
@@ -76,8 +77,29 @@ namespace MonitorBateria {
             icone.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) AlternarPainel(); };
             icone.Visible = true;
             foreach (var d in dispositivos) { d.Mudou += () => app.Dispatcher.BeginInvoke(new Action(Atualizar)); d.Iniciar(); }
+            var bt = new Thread(LacoBluetooth); bt.IsBackground = true; bt.Start();
             Atualizar();
             if (abrirPainel) app.Dispatcher.BeginInvoke(new Action(MostrarPainel));
+        }
+
+        void LacoBluetooth() {
+            while (true) {
+                try { var lidos = Bluetooth.Ler(); app.Dispatcher.BeginInvoke(new Action(() => MesclarBluetooth(lidos))); }
+                catch (Exception e) { Log.Erro(e); }
+                Thread.Sleep(TimeSpan.FromSeconds(Math.Max(30, Config.Intervalo)));
+            }
+        }
+
+        // Runs on the UI thread: adds new Bluetooth devices, updates known ones, hides the ones that went away.
+        void MesclarBluetooth(List<Bluetooth.Leitura> lidos) {
+            var conhecidos = dispositivos.OfType<DispositivoBluetooth>().ToList();
+            foreach (var d in conhecidos) if (!lidos.Any(l => l.Id == d.Id) && d.Estado != Estado.Procurando) { d.Estado = Estado.Procurando; d.Nivel = null; }
+            foreach (var l in lidos) {
+                var d = conhecidos.FirstOrDefault(c => c.Id == l.Id);
+                if (d == null) { d = new DispositivoBluetooth(l.Id, l.Nome); dispositivos.Add(d); }
+                d.Nivel = l.Nivel; d.Estado = Estado.Ligado; d.Atualizado = DateTime.Now;
+            }
+            Atualizar();
         }
 
         void AlternarPainel() { if (painel.IsVisible) painel.Hide(); else MostrarPainel(); }
@@ -85,12 +107,13 @@ namespace MonitorBateria {
 
         void Atualizar() {
             painel.Atualizar(); barra.Atualizar();
-            var partes = dispositivos.Select(d => (d.Nome.StartsWith("Fone") ? "Fone" : d.Nome) + " " + (d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando ? d.Nivel + "%" : "--"));
-            var dica = string.Join("  ·  ", partes);
+            var visiveis = dispositivos.Where(d => d.Visivel).ToList();
+            var partes = visiveis.Select(d => (d.Nome.StartsWith("Fone") ? "Fone" : d.Nome) + " " + (d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando ? d.Nivel + "%" : "--"));
+            var dica = visiveis.Count == 0 ? "Monitor de Bateria: nenhum dispositivo" : string.Join("  ·  ", partes);
             icone.Text = dica.Length > 63 ? dica.Substring(0, 63) : dica;
-            var ativos = dispositivos.Where(d => d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando).ToList();
+            var ativos = visiveis.Where(d => d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando).ToList();
             var menor = Config.Icone == 0 ? ativos.OrderBy(d => d.Nivel.Value).FirstOrDefault()
-                      : ativos.FirstOrDefault(d => d == dispositivos[Config.Icone - 1]);
+                      : ativos.FirstOrDefault(d => d.Icone == (Config.Icone == 1 ? Glifo.Mouse : Glifo.Fone));
             var novo = DesenharIcone(menor == null ? (int?)null : menor.Nivel, menor == null ? Estado.SemSinal : menor.Estado);
             icone.Icon = novo;
             if (iconeAtual != null) { DestroyIcon(iconeAtual.Handle); iconeAtual.Dispose(); }
@@ -241,7 +264,9 @@ namespace MonitorBateria {
 
         public void Atualizar() {
             lista.Children.Clear();
-            foreach (var d in dispositivos) lista.Children.Add(Cartao(d));
+            foreach (var d in dispositivos.Where(x => x.Visivel)) lista.Children.Add(Cartao(d));
+            if (lista.Children.Count == 0) lista.Children.Add(new TextBlock { Text = "Nenhum dispositivo compatível encontrado.\nConecte o receptor USB ou pareie o aparelho Bluetooth.",
+                FontSize = 12.5, Foreground = Cores.B("#8B93A1"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 12) });
             var ultimo = dispositivos.Where(d => d.Atualizado.HasValue).Select(d => d.Atualizado.Value).DefaultIfEmpty().Max();
             subtitulo.Text = ultimo == default(DateTime) ? "Procurando dispositivos…" : "Atualizado às " + ultimo.ToString("HH:mm:ss");
             if (IsVisible) Dispatcher.BeginInvoke(new Action(Posicionar));
@@ -352,6 +377,20 @@ namespace MonitorBateria {
                 r[3] = 3; Certo(f.Interpretar(r, 64) && f.Estado == Estado.Carregando, "fone carregando");
                 r[2] = 0; r[3] = 26; Certo(f.Interpretar(r, 64) && f.Estado == Estado.Dormindo && f.Nivel == 80, "fone dormindo mantém nível");
                 r[1] = 0x66; Certo(!f.Interpretar(r, 64), "fone ignora outros comandos");
+                var l = new Logitech(1);
+                Certo(!l.Visivel, "logitech oculto antes de identificar");
+                Certo(l.Interpretar(new byte[] { 0x11, 1, 0, 0x0A, 3, 0, 0 }, 7), "logitech recurso de nome");
+                Certo(l.Interpretar(new byte[] { 0x11, 1, 0, 0x0A, 0, 0, 0 }, 7), "logitech sem 0x1004");
+                Certo(l.Interpretar(new byte[] { 0x11, 1, 0, 0x0A, 5, 0, 0 }, 7), "logitech com 0x1000");
+                Certo(l.Interpretar(new byte[] { 0x11, 1, 3, 0x0A, 7, 0, 0 }, 7), "logitech tamanho do nome");
+                Certo(!l.Interpretar(new byte[] { 0x11, 2, 3, 0x1A, 0x47, 0, 0 }, 7), "logitech ignora outro slot");
+                var nome = new byte[20]; nome[0] = 0x11; nome[1] = 1; nome[2] = 3; nome[3] = 0x1A;
+                System.Text.Encoding.ASCII.GetBytes("G Pro X").CopyTo(nome, 4);
+                Certo(l.Interpretar(nome, 20), "logitech nome");
+                Certo(l.Interpretar(new byte[] { 0x11, 1, 3, 0x2A, 3, 0, 0 }, 7) && l.Nome == "Logitech G Pro X" && l.Icone == Glifo.Mouse, "logitech tipo mouse");
+                Certo(l.Interpretar(new byte[] { 0x11, 1, 5, 0x0A, 64, 0, 1 }, 7) && l.Nivel == 64 && l.Estado == Estado.Carregando, "logitech 64% carregando");
+                Certo(Logitech.PorTensao(3922) == 70 && Logitech.PorTensao(4300) == 100 && Logitech.PorTensao(3000) == 0 && Logitech.PorTensao(3835) == 55, "curva de tensão");
+                Certo(Bluetooth.Ler() != null, "leitura bluetooth não quebra");
                 Console.WriteLine("OK"); return 0;
             } catch (Exception e) { Console.WriteLine(e.Message); return 1; }
         }

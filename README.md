@@ -1,6 +1,6 @@
 # Monitor de Bateria
 
-Mostra a bateria do mouse e do fone sem fio (2.4G) na barra de tarefas do Windows, com aviso de bateria fraca.
+Mostra a bateria de mouses, fones e teclados sem fio (2.4G e Bluetooth) na barra de tarefas do Windows, com aviso de bateria fraca.
 
 - Porcentagem de cada periférico na barra de tarefas, ao lado do relógio, com ⚡ quando está carregando
 - Ícone na bandeja com o número da bateria
@@ -11,12 +11,16 @@ Mostra a bateria do mouse e do fone sem fio (2.4G) na barra de tarefas do Window
 
 ## Dispositivos suportados
 
-| Dispositivo | Receptor USB (VID:PID) |
-|---|---|
-| Mouse Attack Shark / família Ardor 2.4G | `1D57:FA60` |
-| Fone MCHOSE V9 PRO | `291D:385D` |
+Não existe um padrão único: cada marca de receptor 2.4G usa o seu próprio protocolo. O programa reconhece sozinho o que estiver conectado e só mostra os aparelhos que encontrar.
 
-Outros aparelhos não aparecem. Os protocolos estão documentados em [`Devices.cs`](Devices.cs); para adicionar um novo, crie uma classe que herde de `Dispositivo`.
+| Tipo | O que funciona | Situação |
+|---|---|---|
+| **Bluetooth, qualquer marca** | Fones, mouses, teclados e controles cuja bateria aparece em *Configurações → Bluetooth* do Windows | Usa o dado do próprio Windows |
+| **Logitech** | Receptores Unifying, Lightspeed (linha G) e Bolt, e aparelhos ligados direto no USB, via protocolo HID++ 2.0 | Experimental: feito a partir da documentação pública do protocolo, ainda sem teste em aparelho real |
+| Mouse Attack Shark / família Ardor 2.4G | Receptor `1D57:FA60` | Testado |
+| Fone MCHOSE V9 PRO | Receptor `291D:385D` | Testado |
+
+Ainda **não** suporta os receptores próprios de Razer, Corsair, SteelSeries, HyperX e outras marcas, nem aparelhos que só mostram a bateria no programa do fabricante. Os protocolos estão em [`Devices.cs`](Devices.cs): para adicionar um aparelho, crie uma classe que herde de `DispositivoHid`. Se o seu aparelho não aparece, abra uma *issue* com a marca, o modelo e o VID:PID do receptor (Gerenciador de Dispositivos → Propriedades → Detalhes → IDs de hardware).
 
 ## Download e uso
 
@@ -42,7 +46,8 @@ Ele compila, roda o autoteste (`MonitorBateria.exe --teste`), instala em `%LOCAL
 
 - `App.cs` – início do programa, ícone da bandeja e painel
 - `Barra.cs` – a faixa com as porcentagens na barra de tarefas
-- `Devices.cs` – leitura da bateria de cada aparelho
+- `Devices.cs` – leitura da bateria de cada aparelho (receptores USB e Logitech)
+- `Bluetooth.cs` – bateria de aparelhos Bluetooth informada pelo Windows
 - `Hid.cs` – acesso aos receptores USB (HID) pela API do Windows
 - `Config.cs` – configurações (`config.ini`) e registro de erros (`erros.log`), salvos ao lado do `.exe`
 

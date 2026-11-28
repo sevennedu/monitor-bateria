@@ -47,9 +47,14 @@ namespace MonitorBateria {
         void Encaixar() {
             RECT tb = new RECT(), bandeja = new RECT();
             IntPtr barra = FindWindow("Shell_TrayWnd", null);
-            if (Config.Barra != 1 || barra == IntPtr.Zero || !GetWindowRect(barra, out tb) || TelaCheia()) {
+            if (Config.Barra != 1 || barra == IntPtr.Zero || !GetWindowRect(barra, out tb) || !dispositivos.Any(d => d.Visivel)) {
                 if (IsVisible) Hide(); return;
             }
+            var abd = new AppBarData(); abd.cbSize = Marshal.SizeOf(abd);
+            bool autoOculta = (SHAppBarMessage(4, ref abd) & 1) != 0; // ABM_GETSTATE, ABS_AUTOHIDE
+            int fundoTela = System.Windows.Forms.Screen.FromHandle(barra).Bounds.Bottom;
+            // Auto-hidden taskbar: just follow it (a screen-sized app window is not a game). Fixed taskbar: step aside for full screen.
+            if (autoOculta ? tb.Top >= fundoTela - 4 : TelaCheia()) { if (IsVisible) Hide(); return; }
             double esc = GetDpiForWindow(barra) / 96.0;
             IntPtr tray = FindWindowEx(barra, IntPtr.Zero, "TrayNotifyWnd", null);
             int direita = tray != IntPtr.Zero && GetWindowRect(tray, out bandeja) ? bandeja.Left : tb.Right - (int)(300 * esc);
@@ -60,7 +65,7 @@ namespace MonitorBateria {
             SetWindowPos(hwnd, new IntPtr(-1), x, tb.Top, 0, 0, 0x1 | 0x10); // move + stay on top, no resize, no focus
         }
 
-        // shortcut: SHQueryUserNotificationState says "busy" all the time on this PC (wallpaper apps), so check the window itself.
+        // shortcut: SHQueryUserNotificationState reports "busy" for any screen-sized window, so check the window itself.
         static bool TelaCheia() {
             IntPtr fg = GetForegroundWindow(); RECT r = new RECT();
             if (fg == IntPtr.Zero || IsZoomed(fg) || !GetWindowRect(fg, out r)) return false; // maximized windows overflow the screen by a few px
@@ -78,7 +83,7 @@ namespace MonitorBateria {
             var apagado = Color.FromArgb(120, texto.R, texto.G, texto.B);
             linha.Children.Clear();
             var dicas = new List<string>();
-            foreach (var d in dispositivos) {
+            foreach (var d in dispositivos.Where(x => x.Visivel)) {
                 bool ativo = d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando;
                 bool carregando = d.Estado == Estado.Carregando || d.Estado == Estado.Carregado;
                 bool fraco = ativo && !carregando && Config.Aviso > 0 && d.Nivel < Config.Aviso;
@@ -96,6 +101,8 @@ namespace MonitorBateria {
         }
 
         [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct AppBarData { public int cbSize; public IntPtr hWnd; public uint msg, edge; public RECT rc; public IntPtr lParam; }
+        [DllImport("shell32.dll")] static extern uint SHAppBarMessage(uint msg, ref AppBarData d);
         [DllImport("user32.dll")] static extern IntPtr FindWindow(string c, string w);
         [DllImport("user32.dll")] static extern IntPtr FindWindowEx(IntPtr pai, IntPtr depois, string c, string w);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
