@@ -74,8 +74,8 @@ namespace MonitorBateria {
             menu.Items.Add("Atualizar agora", null, delegate { foreach (var d in dispositivos) d.Consultar(); });
             menu.Items.Add("Sair", null, delegate { Sair(); });
             icone.ContextMenuStrip = menu;
-            // The app's own icon (embedded in the exe by instalar.ps1); the numbers live in the taskbar strip.
-            try { icone.Icon = Draw.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location); }
+            // The app's own icon, embedded by instalar.ps1 in several sizes so the tray gets a sharp one; the numbers live in the taskbar strip.
+            try { using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("icone.ico")) icone.Icon = new Draw.Icon(s, Forms.SystemInformation.SmallIconSize); }
             catch (Exception e) { Log.Erro(e); icone.Icon = Draw.SystemIcons.Application; }
             icone.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) AlternarPainel(); };
             icone.Visible = true;
