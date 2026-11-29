@@ -22,6 +22,7 @@ namespace MonitorBateria {
             if (!novo) { sinal.Set(); return 0; } // already running: ask it to show the panel
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Erro(e.ExceptionObject);
             Config.Carregar();
+            try { if (Inicializacao.Ativa) Inicializacao.Ativa = true; } catch (Exception e) { Log.Erro(e); } // repairs entries from older versions and a moved exe
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.DispatcherUnhandledException += (s, e) => { Log.Erro(e.Exception); e.Handled = true; };
             var bandeja = new Bandeja(app, !args.Contains("--bandeja"));
@@ -351,12 +352,23 @@ namespace MonitorBateria {
 
     static class Inicializacao {
         const string Chave = @"Software\Microsoft\Windows\CurrentVersion\Run", Nome = "MonitorBateria";
+        // Windows 11 skips Run entries that are not marked as enabled here (the toggle in Settings > Apps > Startup).
+        const string Aprovados = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         public static bool Ativa {
-            get { using (var k = Registry.CurrentUser.OpenSubKey(Chave)) return k != null && k.GetValue(Nome) != null; }
+            get {
+                using (var k = Registry.CurrentUser.OpenSubKey(Chave))
+                using (var a = Registry.CurrentUser.OpenSubKey(Aprovados)) {
+                    var marca = a == null ? null : a.GetValue(Nome) as byte[];
+                    return k != null && k.GetValue(Nome) != null && (marca == null || marca.Length == 0 || (marca[0] & 1) == 0); // odd = turned off by the user
+                }
+            }
             set {
-                using (var k = Registry.CurrentUser.CreateSubKey(Chave)) {
-                    if (value) k.SetValue(Nome, "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\" --bandeja");
-                    else k.DeleteValue(Nome, false);
+                using (var k = Registry.CurrentUser.CreateSubKey(Chave))
+                using (var a = Registry.CurrentUser.CreateSubKey(Aprovados)) {
+                    if (value) {
+                        k.SetValue(Nome, "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\" --bandeja");
+                        a.SetValue(Nome, new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary);
+                    } else { k.DeleteValue(Nome, false); a.DeleteValue(Nome, false); }
                 }
             }
         }

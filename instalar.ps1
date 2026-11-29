@@ -37,6 +37,9 @@ foreach ($lnk in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Monitor de 
     $atalho.TargetPath = $exe; $atalho.IconLocation = "$exe,0"; $atalho.Description = 'Bateria do mouse e do fone sem fio'; $atalho.Save()
 }
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name MonitorBateria -Value "`"$exe`" --bandeja"
+# Windows 11 só abre na inicialização o que estiver aprovado aqui (o botão em Configurações > Aplicativos > Inicialização).
+New-Item -Force 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' | Out-Null
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' -Name MonitorBateria -Type Binary -Value ([byte[]](2,0,0,0,0,0,0,0,0,0,0,0))
 
 Start-Process $exe
 "Instalado em $destino"
