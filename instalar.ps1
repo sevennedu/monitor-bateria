@@ -1,4 +1,4 @@
-# Compila o Monitor de Bateria com o compilador C# que já vem no Windows e instala para o usuário atual.
+﻿# Compila o Monitor de Bateria com o compilador C# que já vem no Windows e instala para o usuário atual.
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
@@ -63,11 +63,13 @@ if ($p.ExitCode -ne 0) { throw "Autoteste falhou" }
 Get-Process MonitorBateria -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 Copy-Item "$build\MonitorBateria.exe" $exe -Force
+# Atalhos apontam para o .ico (não para o .exe) para o Windows não reaproveitar um ícone antigo do cache.
+Copy-Item "$build\icone.ico" "$destino\icone.ico" -Force
 
 $shell = New-Object -ComObject WScript.Shell
 foreach ($lnk in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Monitor de Bateria.lnk", "$([Environment]::GetFolderPath('Desktop'))\Monitor de Bateria.lnk") {
     $atalho = $shell.CreateShortcut($lnk)
-    $atalho.TargetPath = $exe; $atalho.IconLocation = "$exe,0"; $atalho.Description = 'Bateria do mouse e do fone sem fio'; $atalho.Save()
+    $atalho.TargetPath = $exe; $atalho.IconLocation = "$destino\icone.ico,0"; $atalho.Description = 'Bateria do mouse e do fone sem fio'; $atalho.Save()
 }
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name MonitorBateria -Value "`"$exe`" --bandeja"
 # Windows 11 só abre na inicialização o que estiver aprovado aqui (o botão em Configurações > Aplicativos > Inicialização).
