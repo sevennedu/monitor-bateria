@@ -3,9 +3,9 @@
 Mostra a bateria de mouses, fones e teclados sem fio (2.4G e Bluetooth) na barra de tarefas do Windows, com aviso de bateria fraca.
 
 - Porcentagem de cada periférico na barra de tarefas, ao lado do relógio, com ⚡ quando está carregando
-- Ícone na bandeja com o número da bateria
+- Ícone na bandeja: passe o mouse para ver todos os níveis, clique para abrir o painel
 - Aviso do Windows quando a bateria cai abaixo de 10%, 20% ou 30% (você escolhe)
-- Painel com os detalhes e personalização: cor, intervalo de atualização, qual número aparece na bandeja, mostrar ou não na barra
+- Painel com os detalhes e personalização: cor, intervalo de atualização, mostrar ou não na barra
 - Inicia com o Windows (opcional)
 - Leve: um único `.exe` de ~45 KB, sem instalar nada além dele
 

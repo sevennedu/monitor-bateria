@@ -64,7 +64,6 @@ namespace MonitorBateria {
         readonly HashSet<Dispositivo> avisados = new HashSet<Dispositivo>();
         readonly Painel painel;
         readonly BarraTarefas barra;
-        Draw.Icon iconeAtual;
 
         public Bandeja(Application app, bool abrirPainel) {
             this.app = app;
@@ -75,6 +74,9 @@ namespace MonitorBateria {
             menu.Items.Add("Atualizar agora", null, delegate { foreach (var d in dispositivos) d.Consultar(); });
             menu.Items.Add("Sair", null, delegate { Sair(); });
             icone.ContextMenuStrip = menu;
+            // The app's own icon (embedded in the exe by instalar.ps1); the numbers live in the taskbar strip.
+            try { icone.Icon = Draw.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location); }
+            catch (Exception e) { Log.Erro(e); icone.Icon = Draw.SystemIcons.Application; }
             icone.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) AlternarPainel(); };
             icone.Visible = true;
             foreach (var d in dispositivos) { d.Mudou += () => app.Dispatcher.BeginInvoke(new Action(Atualizar)); d.Iniciar(); }
@@ -112,13 +114,6 @@ namespace MonitorBateria {
             var partes = visiveis.Select(d => (d.Nome.StartsWith("Fone") ? "Fone" : d.Nome) + " " + (d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando ? d.Nivel + "%" : "--"));
             var dica = visiveis.Count == 0 ? "Monitor de Bateria: nenhum dispositivo" : string.Join("  ·  ", partes);
             icone.Text = dica.Length > 63 ? dica.Substring(0, 63) : dica;
-            var ativos = visiveis.Where(d => d.Nivel.HasValue && d.Estado != Estado.SemSinal && d.Estado != Estado.Procurando).ToList();
-            var menor = Config.Icone == 0 ? ativos.OrderBy(d => d.Nivel.Value).FirstOrDefault()
-                      : ativos.FirstOrDefault(d => d.Icone == (Config.Icone == 1 ? Glifo.Mouse : Glifo.Fone));
-            var novo = DesenharIcone(menor == null ? (int?)null : menor.Nivel, menor == null ? Estado.SemSinal : menor.Estado);
-            icone.Icon = novo;
-            if (iconeAtual != null) { DestroyIcon(iconeAtual.Handle); iconeAtual.Dispose(); }
-            iconeAtual = novo;
             foreach (var d in dispositivos) {
                 bool carregando = d.Estado == Estado.Carregando || d.Estado == Estado.Carregado;
                 if (Config.Aviso > 0 && d.Nivel.HasValue && d.Nivel < Config.Aviso && !carregando && d.Estado != Estado.SemSinal && !avisados.Contains(d)) {
@@ -127,34 +122,6 @@ namespace MonitorBateria {
                 }
                 if (d.Nivel.HasValue && (d.Nivel >= Config.Aviso + 5 || carregando)) avisados.Remove(d);
             }
-        }
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
-
-        static Draw.Icon DesenharIcone(int? nivel, Estado e) {
-            var c = Cores.PorNivel(nivel, e);
-            using (var bmp = new Draw.Bitmap(32, 32))
-            using (var g = Draw.Graphics.FromImage(bmp)) {
-                g.SmoothingMode = Draw.Drawing2D.SmoothingMode.AntiAlias;
-                g.TextRenderingHint = Draw.Text.TextRenderingHint.AntiAliasGridFit;
-                using (var path = Arredondado(new Draw.RectangleF(1, 3, 30, 26), 7))
-                using (var fundo = new Draw.SolidBrush(Draw.Color.FromArgb(255, c.R, c.G, c.B)))
-                    g.FillPath(fundo, path);
-                string t = nivel.HasValue ? (nivel >= 100 ? "99" : nivel.ToString()) : "–";
-                using (var f = new Draw.Font("Segoe UI", t.Length > 1 ? 15f : 17f, Draw.FontStyle.Bold, Draw.GraphicsUnit.Pixel))
-                using (var tinta = new Draw.SolidBrush(Draw.Color.FromArgb(255, 17, 19, 24))) {
-                    var fmt = new Draw.StringFormat { Alignment = Draw.StringAlignment.Center, LineAlignment = Draw.StringAlignment.Center };
-                    g.DrawString(t, f, tinta, new Draw.RectangleF(0, 3, 32, 27), fmt);
-                }
-                return Draw.Icon.FromHandle(bmp.GetHicon());
-            }
-        }
-
-        static Draw.Drawing2D.GraphicsPath Arredondado(Draw.RectangleF r, float raio) {
-            var p = new Draw.Drawing2D.GraphicsPath(); float d = raio * 2;
-            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure(); return p;
         }
 
         void Sair() { icone.Visible = false; app.Shutdown(); }
@@ -213,8 +180,6 @@ namespace MonitorBateria {
                 () => Config.Aviso = Config.Proximo(Config.Avisos, Config.Aviso), aoMudar));
             ajustes.Children.Add(Ajuste("Mostrar na barra de tarefas", () => Config.Barra == 1 ? "Sim" : "Não",
                 () => Config.Barra = 1 - Config.Barra, aoMudar));
-            ajustes.Children.Add(Ajuste("Número na bandeja", () => Config.Icones[Config.Icone],
-                () => Config.Icone = (Config.Icone + 1) % Config.Icones.Length, aoMudar));
             ajustes.Children.Add(Ajuste("Atualizar o fone a cada", () => Config.Intervalo + " segundos",
                 () => Config.Intervalo = Config.Proximo(Config.Intervalos, Config.Intervalo), aoMudar));
             ajustes.Children.Add(Ajuste("Cor do painel", () => Config.Temas[Config.Tema],
