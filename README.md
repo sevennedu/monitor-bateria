@@ -17,7 +17,7 @@ Não existe um padrão único: cada marca de receptor 2.4G usa o seu próprio pr
 |---|---|---|
 | **Bluetooth, qualquer marca** | Fones, mouses, teclados e controles cuja bateria aparece em *Configurações → Bluetooth* do Windows | Usa o dado do próprio Windows |
 | **Logitech** | Receptores Unifying, Lightspeed (linha G) e Bolt, e aparelhos ligados direto no USB, via protocolo HID++ 2.0 | Experimental: feito a partir da documentação pública do protocolo, ainda sem teste em aparelho real |
-| Mouse Attack Shark / família Ardor 2.4G | Receptor `1D57:FA60` | Testado |
+| Mouse Attack Shark X5 e outros da família Ardor 2.4G | Receptor `1D57:FA60` | Testado no X5 |
 | Fone MCHOSE V9 PRO | Receptor `291D:385D` | Testado |
 
 Ainda **não** suporta os receptores próprios de Razer, Corsair, SteelSeries, HyperX e outras marcas, nem aparelhos que só mostram a bateria no programa do fabricante. Os protocolos estão em [`Devices.cs`](Devices.cs): para adicionar um aparelho, crie uma classe que herde de `DispositivoHid`. Se o seu aparelho não aparece, abra uma *issue* com a marca, o modelo e o VID:PID do receptor (Gerenciador de Dispositivos → Propriedades → Detalhes → IDs de hardware).
