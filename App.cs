@@ -19,6 +19,7 @@ namespace MonitorBateria {
         [STAThread]
         static int Main(string[] args) {
             if (args.Contains("--teste")) return Teste.Rodar();
+            if (args.Contains("--hid")) return Diagnostico.Rodar();
             int i = Array.IndexOf(args, "--apos"), pid; // started by an update: wait for the old version to exit
             if (i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out pid))
                 try { Process.GetProcessById(pid).WaitForExit(15000); } catch (ArgumentException) { }
