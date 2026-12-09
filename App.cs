@@ -81,6 +81,7 @@ namespace MonitorBateria {
             icone.Visible = true;
             foreach (var d in dispositivos) { d.Mudou += () => app.Dispatcher.BeginInvoke(new Action(Atualizar)); d.Iniciar(); }
             var bt = new Thread(LacoBluetooth); bt.IsBackground = true; bt.Start();
+            Spotify.Iniciar();
             Atualizar();
             if (abrirPainel) app.Dispatcher.BeginInvoke(new Action(MostrarPainel));
         }
@@ -174,6 +175,7 @@ namespace MonitorBateria {
             Grid.SetColumn(botoes, 1); topo.Children.Add(botoes);
             corpo.Children.Add(topo);
             corpo.Children.Add(lista);
+            corpo.Children.Add(new HudSpotify(() => Dispatcher.BeginInvoke(new Action(() => { if (IsVisible) Posicionar(); }))));
 
             ajustes.Children.Add(new TextBlock { Text = "PERSONALIZAR", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Cores.B("#6B7383"), Margin = new Thickness(0, 4, 0, 6) });
             ajustes.Children.Add(Ajuste("Aviso de bateria fraca", () => Config.Aviso == 0 ? "Desligado" : "Abaixo de " + Config.Aviso + "%",
@@ -344,6 +346,11 @@ namespace MonitorBateria {
         static void Certo(bool c, string m) { if (!c) throw new Exception("falhou: " + m); }
         public static int Rodar() {
             try {
+                var fx = new Faixa { Tocando = true, Posicao = TimeSpan.FromSeconds(10), Duracao = TimeSpan.FromSeconds(271), LidoEm = DateTimeOffset.Now.AddSeconds(-5) };
+                Certo(Math.Abs((fx.PosicaoEm(DateTimeOffset.Now) - TimeSpan.FromSeconds(15)).TotalSeconds) < 1, "spotify avança enquanto toca");
+                Certo(fx.PosicaoEm(DateTimeOffset.Now.AddHours(1)) == fx.Duracao, "spotify não passa do fim");
+                fx.Tocando = false; Certo(fx.PosicaoEm(DateTimeOffset.Now) == TimeSpan.FromSeconds(10), "spotify parado");
+                Certo(Faixa.Tempo(TimeSpan.FromSeconds(271)) == "4:31" && Faixa.Tempo(TimeSpan.FromSeconds(3725)) == "1:02:05", "formato do tempo");
                 var m = new MouseAttackShark();
                 Certo(!m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x64 }, 5) && m.Nivel == null, "mouse ignora 100% falso");
                 m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x39 }, 5);

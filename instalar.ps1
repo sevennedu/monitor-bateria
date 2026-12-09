@@ -53,8 +53,9 @@ foreach ($d in $dados) { $w.Write($d) }; $w.Close()
 
 & "$fw\csc.exe" /nologo /target:winexe /optimize+ /out:"$build\MonitorBateria.exe" /win32icon:"$build\icone.ico" /resource:"$build\icone.ico",icone.ico `
     /r:"$wpf\PresentationFramework.dll" /r:"$wpf\PresentationCore.dll" /r:"$wpf\WindowsBase.dll" /r:"$fw\System.Xaml.dll" `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll `
-    "$src\App.cs" "$src\Devices.cs" "$src\Hid.cs" "$src\Config.cs" "$src\Barra.cs" "$src\Bluetooth.cs"
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:"$fw\System.Runtime.dll" `
+    /r:"$env:WINDIR\System32\WinMetadata\Windows.Foundation.winmd" /r:"$env:WINDIR\System32\WinMetadata\Windows.Media.winmd" /r:"$env:WINDIR\System32\WinMetadata\Windows.Storage.winmd" `
+    "$src\App.cs" "$src\Devices.cs" "$src\Hid.cs" "$src\Config.cs" "$src\Barra.cs" "$src\Bluetooth.cs" "$src\Spotify.cs"
 if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar" }
 
 $p = Start-Process "$build\MonitorBateria.exe" -ArgumentList '--teste' -Wait -PassThru
