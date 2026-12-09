@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -133,9 +134,13 @@ namespace MonitorBateria {
         Brush texto = Brushes.White, secundario = Cores.B("#A7A7A7");
         Faixa faixa;
         // Volume (taskbar only): speaker icon toggles mute, bar drags, mouse wheel steps 5%.
-        readonly StackPanel volume = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Background = Brushes.Transparent };
-        readonly TextBlock volIcone = new TextBlock { FontFamily = Icones, FontSize = 11, Width = 20, Height = 14, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, Background = Brushes.Transparent };
-        readonly Grid volBarra = new Grid { Width = 52, Height = 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+        // Only the speaker sits in the strip; the bar opens in a small bubble above it on hover.
+        readonly TextBlock volIcone = new TextBlock { FontFamily = Icones, FontSize = 13, Width = 30, Height = 36, Padding = new Thickness(0, 11, 0, 0), TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand, Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
+        readonly Popup volBalao = new Popup { Placement = PlacementMode.Top, AllowsTransparency = true, StaysOpen = true, VerticalOffset = -6 };
+        readonly Border volCaixa = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 10, 8), BorderThickness = new Thickness(1) };
+        readonly TextBlock volTexto = new TextBlock { FontSize = 11, Width = 34, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        readonly DispatcherTimer volFechar = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        readonly Grid volBarra = new Grid { Width = 100, Height = 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         readonly Border volTrilho = new Border { Height = 3, CornerRadius = new CornerRadius(2) };
         readonly Border volPreenchido = new Border { Height = 3, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
         readonly Ellipse volBolinha = new Ellipse { Width = 9, Height = 9, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
@@ -158,20 +163,12 @@ namespace MonitorBateria {
 
             var linha = new Grid();
             linha.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            linha.ColumnDefinitions.Add(new ColumnDefinition { Width = compacto ? new GridLength(180) : new GridLength(1, GridUnitType.Star) });
+            linha.ColumnDefinitions.Add(new ColumnDefinition { Width = compacto ? new GridLength(150) : new GridLength(1, GridUnitType.Star) });
             linha.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             linha.Children.Add(capa);
             var textos = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(compacto ? 8 : 10, 0, compacto ? 4 : 8, 0) };
             textos.Children.Add(titulo); textos.Children.Add(artista);
-            if (compacto) { // no room for the times (they go in the tooltip); the volume shares the seek bar's line
-                var inferior = new Grid { Margin = new Thickness(0, 3, 0, 0) };
-                inferior.ColumnDefinitions.Add(new ColumnDefinition());
-                inferior.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                inferior.Children.Add(barra);
-                volume.Margin = new Thickness(6, 0, 0, 0);
-                Grid.SetColumn(volume, 1); inferior.Children.Add(volume);
-                textos.Children.Add(inferior);
-            }
+            if (compacto) { barra.Margin = new Thickness(0, 3, 0, 0); textos.Children.Add(barra); } // no room for the times: they go in the tooltip
             Grid.SetColumn(textos, 1); linha.Children.Add(textos);
             var controles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             controles.Children.Add(Botao("", "Faixa anterior", Spotify.Anterior, false));
@@ -180,14 +177,23 @@ namespace MonitorBateria {
             Grid.SetColumn(controles, 2); linha.Children.Add(controles);
             if (compacto) {
                 volBarra.Children.Add(volTrilho); volBarra.Children.Add(volPreenchido); volBarra.Children.Add(volBolinha);
-                volume.Children.Add(volIcone); volume.Children.Add(volBarra);
+                var conteudo = new StackPanel { Orientation = Orientation.Horizontal };
+                conteudo.Children.Add(volBarra); conteudo.Children.Add(volTexto);
+                volCaixa.Child = conteudo; volBalao.Child = volCaixa; volBalao.PlacementTarget = volIcone;
+                controles.Children.Add(volIcone);
+                volIcone.MouseEnter += delegate { AbrirVolume(); };
+                volFechar.Tick += delegate {
+                    if (volIcone.IsMouseOver || volCaixa.IsMouseOver || volArrastando) return;
+                    volBalao.IsOpen = false; volFechar.Stop();
+                };
+                MouseWheelEventHandler roda = (s, e) => { if (volumeAtual != null) { AbrirVolume(); AplicarVolume(volumeAtual.Value + (e.Delta > 0 ? 0.05f : -0.05f)); } e.Handled = true; };
+                volIcone.MouseWheel += roda; volCaixa.MouseWheel += roda;
                 AutomationProperties.SetName(volBarra, "Volume do Spotify"); AutomationProperties.SetName(volIcone, "Silenciar o Spotify");
                 volBarra.MouseEnter += delegate { DesenharVolume(); };
                 volBarra.MouseLeave += delegate { DesenharVolume(); };
                 volBarra.MouseLeftButtonDown += (s, e) => { volBarra.CaptureMouse(); volArrastando = true; AplicarVolume(FracaoDe(volBarra, e)); e.Handled = true; };
                 volBarra.MouseMove += (s, e) => { if (volArrastando) AplicarVolume(FracaoDe(volBarra, e)); };
                 volBarra.MouseLeftButtonUp += (s, e) => { volArrastando = false; volBarra.ReleaseMouseCapture(); DesenharVolume(); e.Handled = true; };
-                volume.MouseWheel += (s, e) => { if (volumeAtual != null) AplicarVolume(volumeAtual.Value + (e.Delta > 0 ? 0.05f : -0.05f)); e.Handled = true; };
                 volIcone.MouseLeftButtonUp += (s, e) => {
                     if (volumeAtual == null) return;
                     if (volumeAtual > 0) { antesDoMudo = volumeAtual.Value; AplicarVolume(0); } else AplicarVolume(antesDoMudo > 0 ? antesDoMudo : 0.5f);
@@ -249,7 +255,8 @@ namespace MonitorBateria {
             bolinha.Fill = texto;
             foreach (var t in setas) t.Foreground = secundario;
             Escrever();
-            volTrilho.Background = trilho.Background; volIcone.Foreground = secundario;
+            volTrilho.Background = trilho.Background; volIcone.Foreground = secundario; volTexto.Foreground = texto;
+            volCaixa.Background = claro ? Cores.B("#F3F3F3") : Cores.B("#2B2B2B"); volCaixa.BorderBrush = claro ? Cores.B("#D0D0D0") : Cores.B("#3D3D3D");
             DesenharVolume();
             Destacar(barra.IsMouseOver || arrastando != null);
         }
@@ -258,6 +265,8 @@ namespace MonitorBateria {
         static double FracaoDe(FrameworkElement el, MouseEventArgs e) {
             var w = el.ActualWidth; return w <= 0 ? 0 : Math.Max(0, Math.Min(1, e.GetPosition(el).X / w));
         }
+
+        void AbrirVolume() { volBalao.IsOpen = true; volFechar.Start(); }
 
         void AplicarVolume(double v) {
             volumeAtual = (float)Math.Max(0, Math.Min(1, Math.Round(v, 2)));
@@ -274,7 +283,7 @@ namespace MonitorBateria {
             volBolinha.Fill = texto; volBolinha.Visibility = destaque ? Visibility.Visible : Visibility.Hidden;
             volBolinha.Margin = new Thickness(Math.Max(0, Math.Min(w - 9, v * w - 4.5)), 0, 0, 0);
             volIcone.Text = v <= 0 ? "\uE74F" : v < 0.34 ? "\uE993" : v < 0.67 ? "\uE994" : "\uE995";
-            volume.ToolTip = "Volume do Spotify: " + Math.Round(v * 100) + "%" + (v <= 0 ? " (sem som)" : "") + "\nClique no alto-falante para silenciar · role a roda do mouse para ajustar";
+            volTexto.Text = Math.Round(v * 100) + "%";
         }
 
         void Destacar(bool sim) { preenchido.Background = sim ? Verde : texto; bolinha.Visibility = sim ? Visibility.Visible : Visibility.Hidden; }
@@ -287,7 +296,7 @@ namespace MonitorBateria {
             if (f == null) return;
             Escrever();
             if (compacto && !volArrastando && (DateTime.Now - volMexidoEm).TotalSeconds > 2) volumeAtual = f.Volume;
-            volume.Visibility = compacto && volumeAtual != null ? Visibility.Visible : Visibility.Collapsed;
+            volIcone.Visibility = compacto && volumeAtual != null ? Visibility.Visible : Visibility.Collapsed;
             DesenharVolume();
             tocar.Text = f.Tocando ? "" : ""; // pause / solid play
             if (f.Titulo + f.Artista != capaDe) { capaDe = f.Titulo + f.Artista; capa.Background = Imagem(f.Capa) ?? Cores.B("#2A2D35"); }
