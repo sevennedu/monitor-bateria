@@ -134,8 +134,8 @@ namespace MonitorBateria {
         Faixa faixa;
         // Volume (taskbar only): speaker icon toggles mute, bar drags, mouse wheel steps 5%.
         readonly StackPanel volume = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Background = Brushes.Transparent };
-        readonly TextBlock volIcone = new TextBlock { FontFamily = Icones, FontSize = 13, Width = 28, Height = 30, Padding = new Thickness(0, 8, 0, 0), TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand, Background = Brushes.Transparent };
-        readonly Grid volBarra = new Grid { Width = 72, Height = 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+        readonly TextBlock volIcone = new TextBlock { FontFamily = Icones, FontSize = 11, Width = 20, Height = 14, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+        readonly Grid volBarra = new Grid { Width = 64, Height = 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
         readonly Border volTrilho = new Border { Height = 3, CornerRadius = new CornerRadius(2) };
         readonly Border volPreenchido = new Border { Height = 3, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
         readonly Ellipse volBolinha = new Ellipse { Width = 9, Height = 9, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
@@ -171,11 +171,14 @@ namespace MonitorBateria {
             controles.Children.Add(Botao("", "Próxima faixa", Spotify.Proxima, false));
             Grid.SetColumn(controles, 2); linha.Children.Add(controles);
             if (compacto) {
-                linha.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                // Volume goes under the buttons, level with the seek bar, so the strip stays narrow.
                 volBarra.Children.Add(volTrilho); volBarra.Children.Add(volPreenchido); volBarra.Children.Add(volBolinha);
-                volume.Children.Add(volIcone); volume.Children.Add(volBarra); volume.Margin = new Thickness(4, 0, 0, 0);
+                volume.Children.Add(volIcone); volume.Children.Add(volBarra); volume.HorizontalAlignment = HorizontalAlignment.Center;
                 AutomationProperties.SetName(volBarra, "Volume do Spotify"); AutomationProperties.SetName(volIcone, "Silenciar o Spotify");
-                Grid.SetColumn(volume, 3); linha.Children.Add(volume);
+                linha.Children.Remove(controles);
+                var direita = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                direita.Children.Add(controles); direita.Children.Add(volume);
+                Grid.SetColumn(direita, 2); linha.Children.Add(direita);
                 volBarra.MouseEnter += delegate { DesenharVolume(); };
                 volBarra.MouseLeave += delegate { DesenharVolume(); };
                 volBarra.MouseLeftButtonDown += (s, e) => { volBarra.CaptureMouse(); volArrastando = true; AplicarVolume(FracaoDe(volBarra, e)); e.Handled = true; };
@@ -312,16 +315,16 @@ namespace MonitorBateria {
 
         Button Botao(string glifo, string dica, Action acao, bool principal) {
             UIElement conteudo;
-            double d = compacto ? 24 : 32;
+            double d = compacto ? 22 : 32;
             if (principal) {
-                tocar.FontSize = compacto ? 11 : 15;
+                tocar.FontSize = compacto ? 10 : 15;
                 var g = new Grid { Width = d, Height = d };
                 g.Children.Add(circulo); g.Children.Add(tocar); conteudo = g;
             } else {
                 var t = new TextBlock { Text = glifo, FontFamily = Icones, FontSize = compacto ? 11 : 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 setas.Add(t); conteudo = t;
             }
-            var b = new Button { Content = conteudo, Width = principal ? d + 4 : 30, Height = 36, Cursor = Cursors.Hand, ToolTip = dica,
+            var b = new Button { Content = conteudo, Width = principal ? d + 6 : 30, Height = compacto ? 28 : 36, Cursor = Cursors.Hand, ToolTip = dica,
                                  Template = SemBorda(), Background = Brushes.Transparent };
             AutomationProperties.SetName(b, dica);
             b.Click += delegate { acao(); };
