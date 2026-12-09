@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -50,7 +50,8 @@ namespace MonitorBateria {
             Opacity = 0;
             Loaded += delegate {
                 var a = SystemParameters.WorkArea;
-                Left = a.Right - ActualWidth - 8; Top = a.Bottom - ActualHeight - 8;
+                double baixo = a.Bottom; if (a.Height >= SystemParameters.PrimaryScreenHeight - 1) baixo -= 52; // auto-hidden taskbar: stay above it, like the panel
+                Left = a.Right - ActualWidth - 8; Top = baixo - ActualHeight - 8;
                 BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180)));
                 var fim = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
                 fim.Tick += delegate {
@@ -124,7 +125,7 @@ namespace MonitorBateria {
 
     // Checks the GitHub releases and swaps the exe in place when the user clicks Atualizar.
     static class Atualizador {
-        public const string Versao = "1.9.1";
+        public const string Versao = "1.9.2";
         const string Repo = "https://api.github.com/repos/sevennedu/monitor-bateria/releases/latest";
         public static string Nova, Url; public static long Tamanho;
         public static event Action Disponivel; // background thread
