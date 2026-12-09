@@ -102,13 +102,19 @@ namespace MonitorBateria {
 
     class MouseAttackShark : DispositivoHid {
         public MouseAttackShark() { Nome = "Mouse Attack Shark"; Icone = Glifo.Mouse; }
-        protected override string VidPid { get { return "vid_1d57&pid_fa60"; } }
+        // Any Xenta (1d57) Attack Shark: 2.4G receiver fa60 (X11, X5...) or the mouse on its USB cable (fa55).
+        protected override string VidPid { get { return "vid_1d57&"; } }
         protected override ushort Pagina { get { return 0x000A; } }
         protected override int Tamanho { get { return 5; } }
+        readonly byte[] ultimo = new byte[2];
+        // Frame 03 MM 40 ST NN: MM is a per-model byte (0x55 on the X11, 0xE5 on others), ST 1 battery / 2 powered / 3 charging.
         public override bool Interpretar(byte[] b, int n) {
-            if (n < 5 || b[0] != 0x03 || b[1] != 0x55) return false;
+            if (n < 5 || b[0] != 0x03 || b[2] != 0x40) return false;
+            bool repetido = b[3] == ultimo[0] && b[4] == ultimo[1];
+            ultimo[0] = b[3]; ultimo[1] = b[4];
             if (b[3] == 0 || b[4] > 100) { Estado = Estado.SemSinal; return true; }
-            Nivel = b[4]; Estado = Estado.Ligado; return true;
+            if (!repetido) return false; // every link-up sends one bogus "100%" frame; the real one repeats every 2 s
+            Nivel = b[4]; Estado = b[3] == 3 ? Estado.Carregando : b[3] == 2 ? Estado.Carregado : Estado.Ligado; return true;
         }
     }
 

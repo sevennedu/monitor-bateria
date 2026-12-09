@@ -345,7 +345,11 @@ namespace MonitorBateria {
         public static int Rodar() {
             try {
                 var m = new MouseAttackShark();
+                Certo(!m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x64 }, 5) && m.Nivel == null, "mouse ignora 100% falso");
+                m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x39 }, 5);
                 Certo(m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x39 }, 5) && m.Nivel == 57 && m.Estado == Estado.Ligado, "mouse 57%");
+                m.Interpretar(new byte[] { 0x03, 0xE5, 0x40, 0x03, 0x50 }, 5);
+                Certo(m.Interpretar(new byte[] { 0x03, 0xE5, 0x40, 0x03, 0x50 }, 5) && m.Nivel == 80 && m.Estado == Estado.Carregando, "outro modelo carregando");
                 Certo(m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x00, 0x39 }, 5) && m.Estado == Estado.SemSinal, "mouse desligado");
                 Certo(!m.Interpretar(new byte[] { 0x01, 0x00, 0x00, 0x00, 0x00 }, 5), "mouse ignora outros relatórios");
                 var f = new FoneMchoseV9Pro();
