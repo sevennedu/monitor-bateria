@@ -27,6 +27,12 @@ namespace MonitorBateria {
         static int? volumeLido;
         static bool carregado;
 
+        // csc builds carry no target-framework stamp, so .NET falls back to old TLS that Spotify refuses.
+        static SpotifyConta() {
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; } // 12288 = TLS 1.3
+            catch (NotSupportedException) { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
+        }
+
         // Tokens are encrypted for this Windows user (DPAPI) next to the exe.
         static string Arquivo { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "spotify.dat"); } }
 
