@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -124,7 +124,7 @@ namespace MonitorBateria {
 
     // Checks the GitHub releases and swaps the exe in place when the user clicks Atualizar.
     static class Atualizador {
-        public const string Versao = "1.9.0";
+        public const string Versao = "1.9.1";
         const string Repo = "https://api.github.com/repos/sevennedu/monitor-bateria/releases/latest";
         public static string Nova, Url; public static long Tamanho;
         public static event Action Disponivel; // background thread
@@ -174,7 +174,7 @@ namespace MonitorBateria {
                 try { File.Move(novo, exe); } catch { File.Move(antigo, exe); throw; }
                 Process.Start(exe, "--apos " + Process.GetCurrentProcess().Id);
                 return null;
-            } catch (Exception e) { Log.Erro(e); return "Não foi possível atualizar: " + e.Message; }
+            } catch (Exception e) { Log.Erro(e); return "NÃ£o foi possÃ­vel atualizar: " + e.Message; }
         }
 
         static void Limpar() {

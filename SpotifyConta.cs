@@ -170,7 +170,16 @@ namespace MonitorBateria {
             lock (trava) { player = d; lidoEm = DateTime.UtcNow; }
             return d;
         }
-        public static int? Volume() { return VolumeDe(Player()); }
+        // Paused for a while, Spotify has no active device and /me/player is empty: use this PC's device instead.
+        static string aparelhoPc; static int? volumePc; static DateTime pcLidoEm;
+        public static int? Volume() {
+            var v = VolumeDe(Player());
+            if (v != null) { lock (trava) aparelhoPc = null; return v; }
+            lock (trava) if ((DateTime.UtcNow - pcLidoEm).TotalSeconds < 10) return volumePc;
+            var pc = Lista(Ler("me/player/devices"), "devices").FirstOrDefault(d => string.Equals(Texto(d, "name"), Environment.MachineName, StringComparison.OrdinalIgnoreCase));
+            var vol = Campo(pc, "volume_percent");
+            lock (trava) { aparelhoPc = Texto(pc, "id"); volumePc = vol == null ? (int?)null : Convert.ToInt32(vol); pcLidoEm = DateTime.UtcNow; return volumePc; }
+        }
 
         public static int? VolumeDe(string json) { return VolumeDe(Json(json) as Dictionary<string, object>); }
         public static int? VolumeDe(Dictionary<string, object> d) { var v = Campo(Sub(d, "device"), "volume_percent"); return v == null ? (int?)null : Convert.ToInt32(v); }
@@ -237,9 +246,10 @@ namespace MonitorBateria {
 
         public static void DefinirVolume(int pct) {
             pct = Math.Max(0, Math.Min(100, pct));
-            lock (trava) { var d = Sub(player, "device"); if (d != null) d["volume_percent"] = pct; lidoEm = DateTime.UtcNow; }
+            string alvo;
+            lock (trava) { var d = Sub(player, "device"); if (d != null) d["volume_percent"] = pct; lidoEm = DateTime.UtcNow; alvo = d == null ? aparelhoPc : null; if (alvo != null) { volumePc = pct; pcLidoEm = DateTime.UtcNow; } }
             HttpStatusCode codigo;
-            Pedir("PUT", "https://api.spotify.com/v1/me/player/volume?volume_percent=" + pct, out codigo);
+            Pedir("PUT", Api + "me/player/volume?volume_percent=" + pct + (alvo != null ? "&device_id=" + Uri.EscapeDataString(alvo) : ""), out codigo);
             if (codigo == HttpStatusCode.Forbidden) Log.Erro("Spotify: mudar o volume pela API exige conta Premium");
             Thread.Sleep(120); // stay well under the API rate limit while dragging
         }
