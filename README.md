@@ -6,7 +6,7 @@ Mostra a bateria de mouses, fones e teclados sem fio (2.4G e Bluetooth) na barra
 - Ícone na bandeja: passe o mouse para ver todos os níveis, clique para abrir o painel
 - Aviso do Windows quando a bateria cai abaixo de 10%, 20% ou 30% (você escolhe)
 - Painel com os detalhes e personalização: cor, intervalo de atualização, mostrar ou não na barra
-- Mini player do Spotify na barra de tarefas, ao lado da bateria, e no painel: capa, música, voltar, tocar/pausar, avançar e barra para pular a música (aparece só com o Spotify aberto)
+- Mini player do Spotify na barra de tarefas, ao lado da bateria, e no painel: capa, música, voltar, tocar/pausar, avançar e barra para pular a música (aparece só com o Spotify aberto). Na barra de tarefas também tem o volume do Spotify
 - Inicia com o Windows (opcional)
 - Leve: um único `.exe` de ~45 KB, sem instalar nada além dele
 
@@ -50,6 +50,7 @@ Ele compila, roda o autoteste (`MonitorBateria.exe --teste`), instala em `%LOCAL
 - `Devices.cs` – leitura da bateria de cada aparelho (receptores USB e Logitech)
 - `Bluetooth.cs` – bateria de aparelhos Bluetooth informada pelo Windows
 - `Spotify.cs` – mini player do Spotify pela sessão de mídia do Windows (sem login)
+- `Volume.cs` – volume do Spotify no mixer do Windows
 - `Hid.cs` – acesso aos receptores USB (HID) pela API do Windows
 - `Config.cs` – configurações (`config.ini`) e registro de erros (`erros.log`), salvos ao lado do `.exe`
 

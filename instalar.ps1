@@ -55,7 +55,7 @@ foreach ($d in $dados) { $w.Write($d) }; $w.Close()
     /r:"$wpf\PresentationFramework.dll" /r:"$wpf\PresentationCore.dll" /r:"$wpf\WindowsBase.dll" /r:"$fw\System.Xaml.dll" `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:"$fw\System.Runtime.dll" `
     /r:"$env:WINDIR\System32\WinMetadata\Windows.Foundation.winmd" /r:"$env:WINDIR\System32\WinMetadata\Windows.Media.winmd" /r:"$env:WINDIR\System32\WinMetadata\Windows.Storage.winmd" `
-    "$src\App.cs" "$src\Devices.cs" "$src\Hid.cs" "$src\Config.cs" "$src\Barra.cs" "$src\Bluetooth.cs" "$src\Spotify.cs"
+    "$src\App.cs" "$src\Devices.cs" "$src\Hid.cs" "$src\Config.cs" "$src\Barra.cs" "$src\Bluetooth.cs" "$src\Spotify.cs" "$src\Volume.cs"
 if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar" }
 
 $p = Start-Process "$build\MonitorBateria.exe" -ArgumentList '--teste' -Wait -PassThru

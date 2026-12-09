@@ -23,6 +23,7 @@ namespace MonitorBateria {
         public TimeSpan Posicao, Duracao;
         public DateTimeOffset LidoEm; // when Spotify last reported Posicao
         public byte[] Capa;
+        public float? Volume; // Spotify in the Windows mixer, 0..1; null until it has played some sound
 
         // Spotify only reports the position on changes, so the bar moves by the time elapsed since then.
         public TimeSpan PosicaoEm(DateTimeOffset agora) {
@@ -65,6 +66,7 @@ namespace MonitorBateria {
                                         Tocando = s.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing };
                         if (f.Titulo + f.Artista != capaDe) { capaDe = f.Titulo + f.Artista; capa = LerCapa(p.Thumbnail); }
                         f.Capa = capa;
+                        try { f.Volume = VolumeSpotify.Ler(); } catch (Exception e) { Log.Erro(e); }
                         if (string.IsNullOrEmpty(f.Titulo)) f = null; // Spotify open but nothing loaded
                     }
                     var m = Mudou; if (m != null) m(f);
@@ -95,6 +97,20 @@ namespace MonitorBateria {
         public static void Alternar() { Comando(s => s.TryTogglePlayPauseAsync()); }
         public static void Proxima() { Comando(s => s.TrySkipNextAsync()); }
         public static void Ir(TimeSpan t) { Comando(s => s.TryChangePlaybackPositionAsync(t.Ticks)); }
+
+        // Dragging fires many changes: one worker applies only the latest, off the UI thread (Core Audio needs MTA).
+        static readonly object travaVolume = new object();
+        static float? volumePendente; static bool aplicandoVolume;
+        public static void DefinirVolume(float v) {
+            lock (travaVolume) { volumePendente = v; if (aplicandoVolume) return; aplicandoVolume = true; }
+            ThreadPool.QueueUserWorkItem(delegate {
+                while (true) {
+                    float p;
+                    lock (travaVolume) { if (volumePendente == null) { aplicandoVolume = false; return; } p = volumePendente.Value; volumePendente = null; }
+                    try { VolumeSpotify.Definir(p); } catch (Exception e) { Log.Erro(e); }
+                }
+            });
+        }
     }
 
     // Mini player: in the panel (full size) or in the taskbar strip (compact). Cover, song,
@@ -116,6 +132,14 @@ namespace MonitorBateria {
         readonly Ellipse bolinha = new Ellipse { HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
         Brush texto = Brushes.White, secundario = Cores.B("#A7A7A7");
         Faixa faixa;
+        // Volume (taskbar only): speaker icon toggles mute, bar drags, mouse wheel steps 5%.
+        readonly StackPanel volume = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Background = Brushes.Transparent };
+        readonly TextBlock volIcone = new TextBlock { FontFamily = Icones, FontSize = 13, Width = 28, Height = 30, Padding = new Thickness(0, 8, 0, 0), TextAlignment = TextAlignment.Center, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+        readonly Grid volBarra = new Grid { Width = 72, Height = 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center };
+        readonly Border volTrilho = new Border { Height = 3, CornerRadius = new CornerRadius(2) };
+        readonly Border volPreenchido = new Border { Height = 3, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
+        readonly Ellipse volBolinha = new Ellipse { Width = 9, Height = 9, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
+        float? volumeAtual; float antesDoMudo = 0.5f; bool volArrastando; DateTime volMexidoEm;
         double? arrastando; // fraction while the user drags the bar
         string capaDe;
         readonly Action aoMudarAltura;
@@ -146,6 +170,24 @@ namespace MonitorBateria {
             controles.Children.Add(Botao(null, "Tocar ou pausar", Spotify.Alternar, true));
             controles.Children.Add(Botao("", "Próxima faixa", Spotify.Proxima, false));
             Grid.SetColumn(controles, 2); linha.Children.Add(controles);
+            if (compacto) {
+                linha.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                volBarra.Children.Add(volTrilho); volBarra.Children.Add(volPreenchido); volBarra.Children.Add(volBolinha);
+                volume.Children.Add(volIcone); volume.Children.Add(volBarra); volume.Margin = new Thickness(4, 0, 0, 0);
+                AutomationProperties.SetName(volBarra, "Volume do Spotify"); AutomationProperties.SetName(volIcone, "Silenciar o Spotify");
+                Grid.SetColumn(volume, 3); linha.Children.Add(volume);
+                volBarra.MouseEnter += delegate { DesenharVolume(); };
+                volBarra.MouseLeave += delegate { DesenharVolume(); };
+                volBarra.MouseLeftButtonDown += (s, e) => { volBarra.CaptureMouse(); volArrastando = true; AplicarVolume(FracaoDe(volBarra, e)); e.Handled = true; };
+                volBarra.MouseMove += (s, e) => { if (volArrastando) AplicarVolume(FracaoDe(volBarra, e)); };
+                volBarra.MouseLeftButtonUp += (s, e) => { volArrastando = false; volBarra.ReleaseMouseCapture(); DesenharVolume(); e.Handled = true; };
+                volume.MouseWheel += (s, e) => { if (volumeAtual != null) AplicarVolume(volumeAtual.Value + (e.Delta > 0 ? 0.05f : -0.05f)); e.Handled = true; };
+                volIcone.MouseLeftButtonUp += (s, e) => {
+                    if (volumeAtual == null) return;
+                    if (volumeAtual > 0) { antesDoMudo = volumeAtual.Value; AplicarVolume(0); } else AplicarVolume(antesDoMudo > 0 ? antesDoMudo : 0.5f);
+                    e.Handled = true;
+                };
+            }
 
             barra.Children.Add(trilho); barra.Children.Add(preenchido); barra.Children.Add(bolinha);
             AutomationProperties.SetName(barra, "Posição da música");
@@ -201,11 +243,32 @@ namespace MonitorBateria {
             bolinha.Fill = texto;
             foreach (var t in setas) t.Foreground = secundario;
             Escrever();
+            volTrilho.Background = trilho.Background; volIcone.Foreground = secundario;
+            DesenharVolume();
             Destacar(barra.IsMouseOver || arrastando != null);
         }
 
-        double Fracao(MouseEventArgs e) {
-            var w = barra.ActualWidth; return w <= 0 ? 0 : Math.Max(0, Math.Min(1, e.GetPosition(barra).X / w));
+        double Fracao(MouseEventArgs e) { return FracaoDe(barra, e); }
+        static double FracaoDe(FrameworkElement el, MouseEventArgs e) {
+            var w = el.ActualWidth; return w <= 0 ? 0 : Math.Max(0, Math.Min(1, e.GetPosition(el).X / w));
+        }
+
+        void AplicarVolume(double v) {
+            volumeAtual = (float)Math.Max(0, Math.Min(1, Math.Round(v, 2)));
+            volMexidoEm = DateTime.Now; // keep the local value until the mixer has caught up
+            Spotify.DefinirVolume(volumeAtual.Value);
+            DesenharVolume();
+        }
+
+        void DesenharVolume() {
+            if (volumeAtual == null) return;
+            double v = volumeAtual.Value, w = volBarra.ActualWidth > 0 ? volBarra.ActualWidth : volBarra.Width;
+            bool destaque = volArrastando || volBarra.IsMouseOver;
+            volPreenchido.Width = v * w; volPreenchido.Background = destaque ? Verde : texto;
+            volBolinha.Fill = texto; volBolinha.Visibility = destaque ? Visibility.Visible : Visibility.Hidden;
+            volBolinha.Margin = new Thickness(Math.Max(0, Math.Min(w - 9, v * w - 4.5)), 0, 0, 0);
+            volIcone.Text = v <= 0 ? "\uE74F" : v < 0.34 ? "\uE993" : v < 0.67 ? "\uE994" : "\uE995";
+            volume.ToolTip = "Volume do Spotify: " + Math.Round(v * 100) + "%" + (v <= 0 ? " (sem som)" : "") + "\nClique no alto-falante para silenciar · role a roda do mouse para ajustar";
         }
 
         void Destacar(bool sim) { preenchido.Background = sim ? Verde : texto; bolinha.Visibility = sim ? Visibility.Visible : Visibility.Hidden; }
@@ -217,6 +280,9 @@ namespace MonitorBateria {
             if (antes != (f != null)) aoMudarAltura();
             if (f == null) return;
             Escrever();
+            if (compacto && !volArrastando && (DateTime.Now - volMexidoEm).TotalSeconds > 2) volumeAtual = f.Volume;
+            volume.Visibility = compacto && volumeAtual != null ? Visibility.Visible : Visibility.Collapsed;
+            DesenharVolume();
             tocar.Text = f.Tocando ? "" : ""; // pause / solid play
             if (f.Titulo + f.Artista != capaDe) { capaDe = f.Titulo + f.Artista; capa.Background = Imagem(f.Capa) ?? Cores.B("#2A2D35"); }
             Desenhar();
