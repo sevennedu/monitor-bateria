@@ -12,12 +12,13 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace MonitorBateria {
-    // Strip with every device's battery, drawn over the empty part of the taskbar, left of the tray icons.
+    // Strip with every device's battery (and a compact Spotify player when it is open), drawn over the empty part of the taskbar, left of the tray icons.
     // shortcut: a topmost window re-raised every second, not a real taskbar band (Windows 11 has no API for those).
     class BarraTarefas : Window {
         readonly List<Dispositivo> dispositivos;
         readonly StackPanel linha = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         readonly Border fundo;
+        readonly HudSpotify musica = new HudSpotify(() => { }, true);
         readonly DispatcherTimer relogio = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) }; // fast enough to slide in with an auto-hidden taskbar
         static readonly FontFamily Icones = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         IntPtr hwnd;
@@ -33,7 +34,9 @@ namespace MonitorBateria {
             fundo.MouseEnter += delegate { fundo.Background = new SolidColorBrush(Color.FromArgb(28, 128, 128, 128)); };
             fundo.MouseLeave += delegate { fundo.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)); };
             fundo.MouseLeftButtonUp += delegate { clique(); };
-            Content = fundo;
+            var tudo = new StackPanel { Orientation = Orientation.Horizontal };
+            tudo.Children.Add(musica); tudo.Children.Add(fundo);
+            Content = tudo;
             SourceInitialized += delegate {
                 hwnd = new WindowInteropHelper(this).Handle;
                 SetWindowLong(hwnd, -20, GetWindowLong(hwnd, -20) | 0x80 | 0x08000000); // tool window, never takes focus
@@ -47,7 +50,7 @@ namespace MonitorBateria {
         void Encaixar() {
             RECT tb = new RECT(), bandeja = new RECT();
             IntPtr barra = FindWindow("Shell_TrayWnd", null);
-            if (Config.Barra != 1 || barra == IntPtr.Zero || !GetWindowRect(barra, out tb) || !dispositivos.Any(d => d.Visivel)) {
+            if (Config.Barra != 1 || barra == IntPtr.Zero || !GetWindowRect(barra, out tb) || !(dispositivos.Any(d => d.Visivel) || musica.Ativo)) {
                 if (IsVisible) Hide(); return;
             }
             var abd = new AppBarData(); abd.cbSize = Marshal.SizeOf(abd);
@@ -81,6 +84,8 @@ namespace MonitorBateria {
                 claro = k != null && (k.GetValue("SystemUsesLightTheme") as int? ?? 0) == 1;
             var texto = claro ? Color.FromRgb(27, 27, 27) : Colors.White;
             var apagado = Color.FromArgb(120, texto.R, texto.G, texto.B);
+            musica.Tingir(claro);
+            fundo.Visibility = dispositivos.Any(d => d.Visivel) ? Visibility.Visible : Visibility.Collapsed;
             linha.Children.Clear();
             var dicas = new List<string>();
             foreach (var d in dispositivos.Where(x => x.Visivel)) {

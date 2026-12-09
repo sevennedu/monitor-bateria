@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -96,62 +97,80 @@ namespace MonitorBateria {
         public static void Ir(TimeSpan t) { Comando(s => s.TryChangePlaybackPositionAsync(t.Ticks)); }
     }
 
-    // Mini player in the panel: cover, song, previous / play-pause / next and a seek bar like Spotify's.
+    // Mini player: in the panel (full size) or in the taskbar strip (compact). Cover, song,
+    // previous / play-pause / next and a seek bar like Spotify's.
     class HudSpotify : Border {
         static readonly FontFamily Icones = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-        static readonly Brush Verde = Cores.B("#1ED760"), Trilho = Cores.B("#4D4D4D"), Cinza = Cores.B("#A7A7A7");
-        readonly Border capa = new Border { Width = 46, Height = 46, CornerRadius = new CornerRadius(6), Background = Cores.B("#2A2D35") };
-        readonly TextBlock titulo = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
-        readonly TextBlock artista = new TextBlock { FontSize = 12, Foreground = Cinza, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };
-        readonly TextBlock tocar = new TextBlock { FontFamily = Icones, FontSize = 15, Foreground = Brushes.Black, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        readonly TextBlock atual = new TextBlock { FontSize = 11, Foreground = Cinza, Width = 38, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        readonly TextBlock total = new TextBlock { FontSize = 11, Foreground = Cinza, Width = 38, VerticalAlignment = VerticalAlignment.Center };
-        readonly Grid barra = new Grid { Height = 14, Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(8, 0, 8, 0) };
-        readonly Border preenchido = new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left };
-        readonly Ellipse bolinha = new Ellipse { Width = 12, Height = 12, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
+        static readonly Brush Verde = Cores.B("#1ED760");
+        readonly bool compacto;
+        readonly Border capa, trilho = new Border { CornerRadius = new CornerRadius(2) };
+        readonly TextBlock titulo = new TextBlock { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        readonly TextBlock artista = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        readonly TextBlock tocar = new TextBlock { FontFamily = Icones, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        readonly Ellipse circulo = new Ellipse();
+        readonly List<TextBlock> setas = new List<TextBlock>();
+        readonly TextBlock atual = new TextBlock { FontSize = 11, Width = 38, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        readonly TextBlock total = new TextBlock { FontSize = 11, Width = 38, VerticalAlignment = VerticalAlignment.Center };
+        readonly Grid barra = new Grid { Background = Brushes.Transparent, Cursor = Cursors.Hand };
+        readonly Border preenchido = new Border { CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
+        readonly Ellipse bolinha = new Ellipse { HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
+        Brush texto = Brushes.White, secundario = Cores.B("#A7A7A7");
         Faixa faixa;
         double? arrastando; // fraction while the user drags the bar
         string capaDe;
         readonly Action aoMudarAltura;
 
-        public HudSpotify(Action aoMudarAltura) {
-            this.aoMudarAltura = aoMudarAltura;
-            CornerRadius = new CornerRadius(12); Padding = new Thickness(10, 10, 10, 6); Margin = new Thickness(0, 4, 0, 4);
-            Background = Cores.B("#22252D"); Visibility = Visibility.Collapsed;
-            var pilha = new StackPanel(); Child = pilha;
+        public HudSpotify(Action aoMudarAltura, bool compacto) {
+            this.aoMudarAltura = aoMudarAltura; this.compacto = compacto;
+            double lado = compacto ? 30 : 46;
+            capa = new Border { Width = lado, Height = lado, CornerRadius = new CornerRadius(compacto ? 4 : 6), Background = Cores.B("#2A2D35"), VerticalAlignment = VerticalAlignment.Center };
+            titulo.FontSize = compacto ? 12 : 13.5; artista.FontSize = compacto ? 11 : 12;
+            trilho.Height = preenchido.Height = compacto ? 3 : 4;
+            bolinha.Width = bolinha.Height = compacto ? 9 : 12;
+            barra.Height = compacto ? 10 : 14;
+            Visibility = Visibility.Collapsed;
+            if (compacto) { Padding = new Thickness(4, 0, 2, 0); VerticalAlignment = VerticalAlignment.Center; }
+            else { CornerRadius = new CornerRadius(12); Padding = new Thickness(10, 10, 10, 6); Margin = new Thickness(0, 4, 0, 4); Background = Cores.B("#22252D"); }
 
             var linha = new Grid();
             linha.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            linha.ColumnDefinitions.Add(new ColumnDefinition());
+            linha.ColumnDefinitions.Add(new ColumnDefinition { Width = compacto ? new GridLength(150) : new GridLength(1, GridUnitType.Star) });
             linha.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             linha.Children.Add(capa);
-            var textos = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0) };
+            var textos = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(compacto ? 8 : 10, 0, compacto ? 4 : 8, 0) };
             textos.Children.Add(titulo); textos.Children.Add(artista);
+            if (compacto) { barra.Margin = new Thickness(0, 3, 0, 0); textos.Children.Add(barra); } // no room for the times: they go in the tooltip
             Grid.SetColumn(textos, 1); linha.Children.Add(textos);
             var controles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             controles.Children.Add(Botao("", "Faixa anterior", Spotify.Anterior, false));
             controles.Children.Add(Botao(null, "Tocar ou pausar", Spotify.Alternar, true));
             controles.Children.Add(Botao("", "Próxima faixa", Spotify.Proxima, false));
             Grid.SetColumn(controles, 2); linha.Children.Add(controles);
-            pilha.Children.Add(linha);
 
-            var tempo = new Grid { Margin = new Thickness(0, 6, 0, 0) };
-            tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            tempo.ColumnDefinitions.Add(new ColumnDefinition());
-            tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            tempo.Children.Add(atual);
-            barra.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Trilho });
-            barra.Children.Add(preenchido); barra.Children.Add(bolinha);
+            barra.Children.Add(trilho); barra.Children.Add(preenchido); barra.Children.Add(bolinha);
             AutomationProperties.SetName(barra, "Posição da música");
-            Grid.SetColumn(barra, 1); tempo.Children.Add(barra);
-            Grid.SetColumn(total, 2); tempo.Children.Add(total);
-            pilha.Children.Add(tempo);
+            if (compacto) Child = linha;
+            else {
+                var pilha = new StackPanel(); Child = pilha;
+                pilha.Children.Add(linha);
+                var tempo = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                tempo.ColumnDefinitions.Add(new ColumnDefinition());
+                tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                tempo.Children.Add(atual);
+                barra.Margin = new Thickness(8, 0, 8, 0);
+                Grid.SetColumn(barra, 1); tempo.Children.Add(barra);
+                Grid.SetColumn(total, 2); tempo.Children.Add(total);
+                pilha.Children.Add(tempo);
+            }
+            Tingir(false);
 
             barra.MouseEnter += delegate { Destacar(true); };
             barra.MouseLeave += delegate { if (arrastando == null) Destacar(false); };
-            barra.MouseLeftButtonDown += (s, e) => { barra.CaptureMouse(); arrastando = Fracao(e); Desenhar(); };
+            barra.MouseLeftButtonDown += (s, e) => { barra.CaptureMouse(); arrastando = Fracao(e); Desenhar(); e.Handled = true; };
             barra.MouseMove += (s, e) => { if (arrastando != null) { arrastando = Fracao(e); Desenhar(); } };
             barra.MouseLeftButtonUp += (s, e) => {
+                e.Handled = true;
                 if (arrastando == null) return;
                 if (faixa != null) {
                     var alvo = TimeSpan.FromTicks((long)(faixa.Duracao.Ticks * arrastando.Value));
@@ -170,23 +189,40 @@ namespace MonitorBateria {
             Spotify.Mudou += f => Dispatcher.BeginInvoke(new Action(() => Mostrar(f)));
         }
 
+        public bool Ativo { get { return Visibility == Visibility.Visible; } }
+
+        // Colours for the background behind it: the panel is always dark, the taskbar follows the Windows theme.
+        public void Tingir(bool claro) {
+            texto = claro ? Cores.B("#1B1B1B") : Brushes.White;
+            secundario = claro ? Cores.B("#5F5F5F") : Cores.B("#A7A7A7");
+            titulo.Foreground = texto; artista.Foreground = secundario; atual.Foreground = total.Foreground = secundario;
+            trilho.Background = claro ? Cores.B("#C8C8C8") : Cores.B("#4D4D4D");
+            circulo.Fill = texto; tocar.Foreground = claro ? Brushes.White : Brushes.Black;
+            bolinha.Fill = texto;
+            foreach (var t in setas) t.Foreground = secundario;
+            Escrever();
+            Destacar(barra.IsMouseOver || arrastando != null);
+        }
+
         double Fracao(MouseEventArgs e) {
             var w = barra.ActualWidth; return w <= 0 ? 0 : Math.Max(0, Math.Min(1, e.GetPosition(barra).X / w));
         }
 
-        void Destacar(bool sim) { preenchido.Background = sim ? Verde : Brushes.White; bolinha.Visibility = sim ? Visibility.Visible : Visibility.Hidden; }
+        void Destacar(bool sim) { preenchido.Background = sim ? Verde : texto; bolinha.Visibility = sim ? Visibility.Visible : Visibility.Hidden; }
 
         void Mostrar(Faixa f) {
-            bool antes = Visibility == Visibility.Visible;
+            bool antes = Ativo;
             if (arrastando == null) faixa = f;
             Visibility = f == null ? Visibility.Collapsed : Visibility.Visible;
             if (antes != (f != null)) aoMudarAltura();
             if (f == null) return;
-            titulo.Text = f.Titulo; artista.Text = f.Artista; ToolTip = f.Titulo + " · " + f.Artista;
-            tocar.Text = f.Tocando ? "" : "";
+            Escrever();
+            tocar.Text = f.Tocando ? "" : ""; // pause / solid play
             if (f.Titulo + f.Artista != capaDe) { capaDe = f.Titulo + f.Artista; capa.Background = Imagem(f.Capa) ?? Cores.B("#2A2D35"); }
             Desenhar();
         }
+
+        void Escrever() { if (faixa != null) { titulo.Text = faixa.Titulo; artista.Text = faixa.Artista; } }
 
         static Brush Imagem(byte[] b) {
             if (b == null || b.Length == 0) return null;
@@ -201,27 +237,32 @@ namespace MonitorBateria {
             if (faixa == null) return;
             var dur = faixa.Duracao;
             var pos = arrastando != null ? TimeSpan.FromTicks((long)(dur.Ticks * arrastando.Value)) : faixa.PosicaoEm(DateTimeOffset.Now);
-            double frac = dur.Ticks > 0 ? (double)pos.Ticks / dur.Ticks : 0, w = barra.ActualWidth;
+            double frac = dur.Ticks > 0 ? (double)pos.Ticks / dur.Ticks : 0, w = barra.ActualWidth, b = bolinha.Width;
             preenchido.Width = Math.Max(0, frac * w);
-            bolinha.Margin = new Thickness(Math.Max(0, Math.Min(w - 12, frac * w - 6)), 0, 0, 0);
+            bolinha.Margin = new Thickness(Math.Max(0, Math.Min(w - b, frac * w - b / 2)), 0, 0, 0);
             atual.Text = Faixa.Tempo(pos); total.Text = Faixa.Tempo(dur);
+            ToolTip = faixa.Titulo + " · " + faixa.Artista + "\n" + atual.Text + " / " + total.Text;
         }
 
         Button Botao(string glifo, string dica, Action acao, bool principal) {
             UIElement conteudo;
+            double d = compacto ? 24 : 32;
             if (principal) {
-                var circulo = new Grid { Width = 32, Height = 32 };
-                circulo.Children.Add(new Ellipse { Fill = Brushes.White });
-                circulo.Children.Add(tocar); conteudo = circulo;
-            } else conteudo = new TextBlock { Text = glifo, FontFamily = Icones, FontSize = 14, Foreground = Cinza, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var b = new Button { Content = conteudo, Width = principal ? 36 : 30, Height = 36, Cursor = Cursors.Hand, ToolTip = dica, Focusable = true,
+                tocar.FontSize = compacto ? 11 : 15;
+                var g = new Grid { Width = d, Height = d };
+                g.Children.Add(circulo); g.Children.Add(tocar); conteudo = g;
+            } else {
+                var t = new TextBlock { Text = glifo, FontFamily = Icones, FontSize = compacto ? 11 : 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                setas.Add(t); conteudo = t;
+            }
+            var b = new Button { Content = conteudo, Width = principal ? d + 4 : (compacto ? 24 : 30), Height = compacto ? 30 : 36, Cursor = Cursors.Hand, ToolTip = dica,
                                  Template = SemBorda(), Background = Brushes.Transparent };
             AutomationProperties.SetName(b, dica);
             b.Click += delegate { acao(); };
             if (!principal) {
                 var t = (TextBlock)conteudo;
-                b.MouseEnter += delegate { t.Foreground = Brushes.White; };
-                b.MouseLeave += delegate { t.Foreground = Cinza; };
+                b.MouseEnter += delegate { t.Foreground = texto; };
+                b.MouseLeave += delegate { t.Foreground = secundario; };
             }
             return b;
         }

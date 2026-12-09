@@ -175,7 +175,7 @@ namespace MonitorBateria {
             Grid.SetColumn(botoes, 1); topo.Children.Add(botoes);
             corpo.Children.Add(topo);
             corpo.Children.Add(lista);
-            corpo.Children.Add(new HudSpotify(() => Dispatcher.BeginInvoke(new Action(() => { if (IsVisible) Posicionar(); }))));
+            corpo.Children.Add(new HudSpotify(() => Dispatcher.BeginInvoke(new Action(() => { if (IsVisible) Posicionar(); })), false));
 
             ajustes.Children.Add(new TextBlock { Text = "PERSONALIZAR", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Cores.B("#6B7383"), Margin = new Thickness(0, 4, 0, 6) });
             ajustes.Children.Add(Ajuste("Aviso de bateria fraca", () => Config.Aviso == 0 ? "Desligado" : "Abaixo de " + Config.Aviso + "%",
