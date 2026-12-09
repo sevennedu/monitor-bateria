@@ -8,12 +8,14 @@ namespace MonitorBateria {
     // shortcut: only the default output device, add the others if Spotify is sent to a different one.
     static class VolumeSpotify {
         public static float? Ler() {
+            if (SpotifyConta.Conectada) { var p = SpotifyConta.Volume(); return p == null ? (float?)null : p.Value / 100f; } // Spotify's own slider
             float? v = null;
             Percorrer(s => { float f; if (v == null && s.GetMasterVolume(out f) == 0) v = f; });
             return v;
         }
 
         public static void Definir(float v) {
+            if (SpotifyConta.Conectada) { SpotifyConta.DefinirVolume((int)Math.Round(v * 100)); return; }
             var ctx = Guid.Empty; v = Math.Max(0, Math.Min(1, v));
             Percorrer(s => s.SetMasterVolume(v, ref ctx));
         }

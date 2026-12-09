@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace MonitorBateria {
+    // Spotify's own volume through the Web API (the desktop app exposes it nowhere else).
+    // Login is OAuth with PKCE: no client secret, each user brings the Client ID of a free app they create
+    // at developer.spotify.com. Changing the volume needs Premium; reading works on any account.
+    static class SpotifyConta {
+        public const int Porta = 43821;
+        public const string Retorno = "http://127.0.0.1:43821/callback";
+        const string Escopos = "user-read-playback-state user-modify-playback-state";
+        static readonly object trava = new object();
+        static string clientId, renovacao, acesso;
+        static DateTime expiraEm, lidoEm;
+        static int? volumeLido;
+        static bool carregado;
+
+        // Tokens are encrypted for this Windows user (DPAPI) next to the exe.
+        static string Arquivo { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "spotify.dat"); } }
+
+        public static bool Conectada { get { lock (trava) { Carregar(); return renovacao != null; } } }
+
+        static void Carregar() {
+            if (carregado) return; carregado = true;
+            try {
+                if (!File.Exists(Arquivo)) return;
+                var t = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Arquivo), null, DataProtectionScope.CurrentUser)).Split('\n');
+                if (t.Length == 2) { clientId = t[0]; renovacao = t[1]; }
+            } catch (Exception e) { Log.Erro(e); }
+        }
+
+        static void Salvar() {
+            File.WriteAllBytes(Arquivo, ProtectedData.Protect(Encoding.UTF8.GetBytes(clientId + "\n" + renovacao), null, DataProtectionScope.CurrentUser));
+        }
+
+        public static void Desconectar() {
+            lock (trava) { clientId = renovacao = acesso = null; volumeLido = null; }
+            try { File.Delete(Arquivo); } catch (Exception e) { Log.Erro(e); }
+        }
+
+        // Blocks until the browser login finishes (run it off the UI thread). Returns an error for the user, or null.
+        public static string Conectar(string id) {
+            id = (id ?? "").Trim();
+            if (id.Length != 32) return "O Client ID tem 32 letras e números. Copie de novo do painel do Spotify.";
+            var verificador = Base64Url(Aleatorio(48));
+            string desafio; using (var sha = SHA256.Create()) desafio = Base64Url(sha.ComputeHash(Encoding.ASCII.GetBytes(verificador)));
+            var estado = Base64Url(Aleatorio(12));
+            var ouvinte = new TcpListener(IPAddress.Loopback, Porta);
+            try { ouvinte.Start(); } catch (SocketException) { return "A porta " + Porta + " está ocupada por outro programa."; }
+            try {
+                Process.Start("https://accounts.spotify.com/authorize?response_type=code&client_id=" + id
+                    + "&redirect_uri=" + Uri.EscapeDataString(Retorno) + "&scope=" + Uri.EscapeDataString(Escopos)
+                    + "&code_challenge_method=S256&code_challenge=" + desafio + "&state=" + estado);
+                var espera = ouvinte.AcceptTcpClientAsync();
+                if (!espera.Wait(TimeSpan.FromMinutes(5))) return "O login não terminou em 5 minutos.";
+                Dictionary<string, string> q;
+                using (var c = espera.Result) {
+                    var fluxo = c.GetStream(); fluxo.ReadTimeout = 5000;
+                    var linha = new StreamReader(fluxo).ReadLine() ?? ""; // GET /callback?code=...&state=... HTTP/1.1
+                    q = Consulta(linha);
+                    bool ok = q.ContainsKey("code") && q.ContainsKey("state") && q["state"] == estado;
+                    var html = "<html><meta charset=utf-8><body style='font-family:Segoe UI;background:#121212;color:#fff;text-align:center;padding-top:80px'><h2>"
+                        + (ok ? "Monitor de Bateria conectado ao Spotify" : "Não foi possível conectar") + "</h2><p>Pode fechar esta aba.</p></body></html>";
+                    var corpo = Encoding.UTF8.GetBytes(html);
+                    var cab = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + corpo.Length + "\r\nConnection: close\r\n\r\n");
+                    fluxo.Write(cab, 0, cab.Length); fluxo.Write(corpo, 0, corpo.Length);
+                }
+                if (q.ContainsKey("error")) return q["error"] == "access_denied" ? "Você recusou o acesso no Spotify." : "O Spotify recusou o login (" + q["error"] + ").";
+                if (!q.ContainsKey("code") || !q.ContainsKey("state") || q["state"] != estado) return "Resposta do login inválida.";
+                var t = Token("grant_type=authorization_code&code=" + Uri.EscapeDataString(q["code"]) + "&redirect_uri=" + Uri.EscapeDataString(Retorno)
+                    + "&client_id=" + id + "&code_verifier=" + verificador);
+                lock (trava) { clientId = id; Guardar(t); Salvar(); }
+                return null;
+            } catch (WebException e) { Log.Erro(e); return "O Spotify recusou o login. Confira o Client ID e o Redirect URI do app."; }
+            catch (Exception e) { Log.Erro(e); return "Erro ao conectar: " + e.Message; }
+            finally { ouvinte.Stop(); }
+        }
+
+        static Dictionary<string, string> Consulta(string linhaHttp) {
+            var r = new Dictionary<string, string>();
+            int i = linhaHttp.IndexOf('?'), f = linhaHttp.LastIndexOf(' ');
+            if (i < 0 || f <= i) return r;
+            foreach (var par in linhaHttp.Substring(i + 1, f - i - 1).Split('&')) {
+                var kv = par.Split(new[] { '=' }, 2);
+                if (kv.Length == 2) r[kv[0]] = Uri.UnescapeDataString(kv[1].Replace('+', ' '));
+            }
+            return r;
+        }
+
+        static Dictionary<string, object> Token(string corpo) {
+            var req = (HttpWebRequest)WebRequest.Create("https://accounts.spotify.com/api/token");
+            req.Method = "POST"; req.ContentType = "application/x-www-form-urlencoded"; req.Timeout = 15000;
+            var b = Encoding.ASCII.GetBytes(corpo);
+            using (var s = req.GetRequestStream()) s.Write(b, 0, b.Length);
+            using (var resp = req.GetResponse()) using (var l = new StreamReader(resp.GetResponseStream()))
+                return (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(l.ReadToEnd());
+        }
+
+        static void Guardar(Dictionary<string, object> t) {
+            acesso = (string)t["access_token"];
+            expiraEm = DateTime.UtcNow.AddSeconds(Convert.ToInt32(t["expires_in"]) - 60);
+            object r; if (t.TryGetValue("refresh_token", out r) && r is string) renovacao = (string)r; // Spotify may rotate it
+        }
+
+        static string Acesso() {
+            lock (trava) {
+                Carregar();
+                if (renovacao == null) return null;
+                if (acesso != null && DateTime.UtcNow < expiraEm) return acesso;
+                try { Guardar(Token("grant_type=refresh_token&refresh_token=" + Uri.EscapeDataString(renovacao) + "&client_id=" + clientId)); Salvar(); return acesso; }
+                catch (WebException e) {
+                    var r = e.Response as HttpWebResponse;
+                    if (r != null && r.StatusCode == HttpStatusCode.BadRequest) { Log.Erro("Spotify: acesso revogado, desconectando"); clientId = renovacao = acesso = null; try { File.Delete(Arquivo); } catch { } }
+                    else Log.Erro(e);
+                    return null;
+                }
+            }
+        }
+
+        // Status code and body; a 401 drops the cached token and tries once more.
+        static string Pedir(string metodo, string url, out HttpStatusCode codigo) {
+            for (int tentativa = 0; ; tentativa++) {
+                codigo = 0;
+                var token = Acesso(); if (token == null) return null;
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = metodo; req.Timeout = 8000; req.Headers["Authorization"] = "Bearer " + token;
+                if (metodo == "PUT") req.ContentLength = 0;
+                try {
+                    using (var resp = (HttpWebResponse)req.GetResponse()) using (var l = new StreamReader(resp.GetResponseStream())) { codigo = resp.StatusCode; return l.ReadToEnd(); }
+                } catch (WebException e) {
+                    var r = e.Response as HttpWebResponse; if (r == null) throw;
+                    codigo = r.StatusCode; r.Close();
+                    if (codigo == HttpStatusCode.Unauthorized && tentativa == 0) { lock (trava) acesso = null; continue; }
+                    return null;
+                }
+            }
+        }
+
+        // Read at most every 2 s (the HUD polls every second); null = no active Spotify device.
+        public static int? Volume() {
+            lock (trava) if ((DateTime.UtcNow - lidoEm).TotalSeconds < 2) return volumeLido;
+            HttpStatusCode codigo;
+            var corpo = Pedir("GET", "https://api.spotify.com/v1/me/player", out codigo);
+            int? v = codigo == HttpStatusCode.OK ? VolumeDe(corpo) : null;
+            lock (trava) { volumeLido = v; lidoEm = DateTime.UtcNow; }
+            return v;
+        }
+
+        public static int? VolumeDe(string json) {
+            if (string.IsNullOrEmpty(json)) return null;
+            var d = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+            object disp, v;
+            if (d == null || !d.TryGetValue("device", out disp) || !(disp is Dictionary<string, object>)) return null;
+            if (!((Dictionary<string, object>)disp).TryGetValue("volume_percent", out v) || v == null) return null;
+            return Convert.ToInt32(v);
+        }
+
+        public static void DefinirVolume(int pct) {
+            pct = Math.Max(0, Math.Min(100, pct));
+            lock (trava) { volumeLido = pct; lidoEm = DateTime.UtcNow; }
+            HttpStatusCode codigo;
+            Pedir("PUT", "https://api.spotify.com/v1/me/player/volume?volume_percent=" + pct, out codigo);
+            if (codigo == HttpStatusCode.Forbidden) Log.Erro("Spotify: mudar o volume pela API exige conta Premium");
+            Thread.Sleep(120); // stay well under the API rate limit while dragging
+        }
+
+        static byte[] Aleatorio(int n) { var b = new byte[n]; using (var r = RandomNumberGenerator.Create()) r.GetBytes(b); return b; }
+        static string Base64Url(byte[] b) { return Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
+    }
+
+    // Asks for the Client ID once, with the steps to create the free Spotify app.
+    class ConectarSpotify : Window {
+        public ConectarSpotify(Action concluido) {
+            Title = "Conectar ao Spotify"; Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen; Topmost = true;
+            Background = Cores.B("#1C1F27"); FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+            var p = new StackPanel { Margin = new Thickness(22) }; Content = p;
+            p.Children.Add(new TextBlock { Text = "Volume do próprio Spotify", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White });
+            p.Children.Add(Texto("O Spotify só libera o volume pela API oficial. Faça isto uma vez (precisa de conta Premium para mudar o volume):", 6));
+            p.Children.Add(Texto("1. Abra o painel de desenvolvedor e entre com a sua conta.\n2. Clique em Create app. Dê qualquer nome e descrição.\n3. Em Redirect URI, cole o endereço abaixo e clique em Add.\n4. Marque Web API, aceite os termos e salve.\n5. Copie o Client ID do app e cole aqui.", 10));
+            var botaoPainel = Botao("Abrir painel do Spotify", false);
+            botaoPainel.Click += delegate { Process.Start("https://developer.spotify.com/dashboard"); };
+            p.Children.Add(botaoPainel);
+            p.Children.Add(Texto("Redirect URI", 12));
+            p.Children.Add(Campo(SpotifyConta.Retorno, true));
+            p.Children.Add(Texto("Client ID", 10));
+            var id = Campo("", false); p.Children.Add(id);
+            var aviso = Texto("", 10); aviso.Foreground = Cores.B("#FBBF24"); p.Children.Add(aviso);
+            var conectar = Botao("Conectar", true); conectar.Margin = new Thickness(0, 12, 0, 0); p.Children.Add(conectar);
+            conectar.Click += delegate {
+                var valor = id.Text; conectar.IsEnabled = false; aviso.Text = "Termine o login no navegador que abriu...";
+                var t = new Thread(() => {
+                    var erro = SpotifyConta.Conectar(valor);
+                    Dispatcher.BeginInvoke(new Action(() => {
+                        if (erro == null) { concluido(); Close(); }
+                        else { aviso.Text = erro; conectar.IsEnabled = true; }
+                    }));
+                });
+                t.IsBackground = true; t.Start();
+            };
+            Loaded += delegate { id.Focus(); };
+        }
+
+        static TextBlock Texto(string t, double topo) {
+            return new TextBlock { Text = t, FontSize = 12.5, Foreground = Cores.B("#B4BCC8"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, topo, 0, 4), LineHeight = 19 };
+        }
+
+        static TextBox Campo(string valor, bool soLeitura) {
+            return new TextBox { Text = valor, IsReadOnly = soLeitura, FontSize = 13, Padding = new Thickness(8, 6, 8, 6), Foreground = Brushes.White,
+                Background = Cores.B("#2A303B"), BorderBrush = Cores.B("#3A4150"), CaretBrush = Brushes.White, SelectionBrush = Cores.B("#1ED760") };
+        }
+
+        static Button Botao(string t, bool principal) {
+            return new Button { Content = t, Padding = new Thickness(14, 7, 14, 7), HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand, FontSize = 12.5,
+                Foreground = principal ? Brushes.Black : Brushes.White, Background = principal ? Cores.B("#1ED760") : Cores.B("#2A303B"), BorderThickness = new Thickness(0), IsDefault = principal };
+        }
+    }
+}

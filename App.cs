@@ -184,6 +184,10 @@ namespace MonitorBateria {
                 () => Config.Barra = 1 - Config.Barra, aoMudar));
             ajustes.Children.Add(Ajuste("Atualizar o fone a cada", () => Config.Intervalo + " segundos",
                 () => Config.Intervalo = Config.Proximo(Config.Intervalos, Config.Intervalo), aoMudar));
+            ajustes.Children.Add(Ajuste("Volume do Spotify", () => SpotifyConta.Conectada ? "Conta Spotify" : "Mixer do Windows", () => {
+                if (SpotifyConta.Conectada) SpotifyConta.Desconectar();
+                else { Hide(); new ConectarSpotify(delegate { }).Show(); }
+            }, aoMudar));
             ajustes.Children.Add(Ajuste("Cor do painel", () => Config.Temas[Config.Tema],
                 () => { Config.Tema = (Config.Tema + 1) % Config.Temas.Length; AplicarTema(); }, aoMudar));
             corpo.Children.Add(ajustes);
@@ -216,6 +220,7 @@ namespace MonitorBateria {
             var pilula = new Border { CornerRadius = new CornerRadius(10), Background = Cores.B("#2A303B"), Padding = new Thickness(12, 5, 12, 5), Child = texto };
             var b = BotaoBase(pilula, delegate { proximo(); Config.Salvar(); texto.Text = valor(); aoMudar(); });
             b.ToolTip = "Clique para mudar"; b.Padding = new Thickness(0);
+            b.IsVisibleChanged += delegate { texto.Text = valor(); }; // values that change outside the panel (Spotify login)
             AutomationProperties.SetName(b, rotulo);
             Grid.SetColumn(b, 1); g.Children.Add(b);
             return g;
@@ -351,6 +356,8 @@ namespace MonitorBateria {
                 Certo(fx.PosicaoEm(DateTimeOffset.Now.AddHours(1)) == fx.Duracao, "spotify não passa do fim");
                 fx.Tocando = false; Certo(fx.PosicaoEm(DateTimeOffset.Now) == TimeSpan.FromSeconds(10), "spotify parado");
                 Certo(Faixa.Tempo(TimeSpan.FromSeconds(271)) == "4:31" && Faixa.Tempo(TimeSpan.FromSeconds(3725)) == "1:02:05", "formato do tempo");
+                Certo(SpotifyConta.VolumeDe("{\"device\":{\"id\":\"x\",\"volume_percent\":37},\"is_playing\":true}") == 37, "volume da api");
+                Certo(SpotifyConta.VolumeDe("{\"device\":{\"volume_percent\":null}}") == null && SpotifyConta.VolumeDe("") == null, "api sem volume");
                 var m = new MouseAttackShark();
                 Certo(!m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x64 }, 5) && m.Nivel == null, "mouse ignora 100% falso");
                 m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x39 }, 5);
