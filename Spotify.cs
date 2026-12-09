@@ -129,7 +129,7 @@ namespace MonitorBateria {
             bolinha.Width = bolinha.Height = compacto ? 9 : 12;
             barra.Height = compacto ? 10 : 14;
             Visibility = Visibility.Collapsed;
-            if (compacto) { Padding = new Thickness(4, 0, 2, 0); VerticalAlignment = VerticalAlignment.Center; }
+            if (compacto) { Padding = new Thickness(4, 0, 2, 0); Margin = new Thickness(0, 0, 12, 0); VerticalAlignment = VerticalAlignment.Center; } // gap before the battery
             else { CornerRadius = new CornerRadius(12); Padding = new Thickness(10, 10, 10, 6); Margin = new Thickness(0, 4, 0, 4); Background = Cores.B("#22252D"); }
 
             var linha = new Grid();
@@ -255,7 +255,7 @@ namespace MonitorBateria {
                 var t = new TextBlock { Text = glifo, FontFamily = Icones, FontSize = compacto ? 11 : 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 setas.Add(t); conteudo = t;
             }
-            var b = new Button { Content = conteudo, Width = principal ? d + 4 : (compacto ? 24 : 30), Height = compacto ? 30 : 36, Cursor = Cursors.Hand, ToolTip = dica,
+            var b = new Button { Content = conteudo, Width = principal ? d + 4 : 30, Height = 36, Cursor = Cursors.Hand, ToolTip = dica,
                                  Template = SemBorda(), Background = Brushes.Transparent };
             AutomationProperties.SetName(b, dica);
             b.Click += delegate { acao(); };
