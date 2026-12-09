@@ -25,6 +25,11 @@ namespace MonitorBateria {
         public DateTimeOffset LidoEm; // when Spotify last reported Posicao
         public byte[] Capa;
         public float? Volume; // Spotify in the Windows mixer, 0..1; null until it has played some sound
+        // Only with the Spotify account connected:
+        public string Id, Aparelho, Repetir; // repeat: off / context / track
+        public bool Aleatorio;
+        public bool? Curtida;
+        public List<string> Fila;
 
         // Spotify only reports the position on changes, so the bar moves by the time elapsed since then.
         public TimeSpan PosicaoEm(DateTimeOffset agora) {
@@ -40,6 +45,9 @@ namespace MonitorBateria {
 
     static class Spotify {
         public static event Action<Faixa> Mudou; // null when Spotify is closed; raised on a background thread
+        public static event Action<Faixa> Trocou; // a new song started (not raised for the first one seen)
+        static Faixa ultima;
+        static bool? curtida; static string curtidaDe;
         static GlobalSystemMediaTransportControlsSession sessao;
         static readonly AutoResetEvent acordar = new AutoResetEvent(false);
 
@@ -53,7 +61,7 @@ namespace MonitorBateria {
 
         static void Laco() {
             GlobalSystemMediaTransportControlsSessionManager gerente = null;
-            string capaDe = null; byte[] capa = null;
+            string capaDe = null, urlCapa = null, idDe = null, chave = null; byte[] capa = null, capaApi = null; List<string> fila = null;
             while (true) {
                 try {
                     if (gerente == null) gerente = Esperar(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
@@ -70,6 +78,39 @@ namespace MonitorBateria {
                         try { f.Volume = VolumeSpotify.Ler(); } catch (Exception e) { Log.Erro(e); }
                         if (string.IsNullOrEmpty(f.Titulo)) f = null; // Spotify open but nothing loaded
                     }
+                    if (SpotifyConta.Conectada) {
+                        try {
+                            var pl = SpotifyConta.Player(); var item = SpotifyConta.Sub(pl, "item");
+                            if (f == null && item != null) { // Spotify closed on the PC: show what plays on the phone, TV...
+                                f = new Faixa { Titulo = SpotifyConta.Texto(item, "name"), Artista = SpotifyConta.Artistas(item), LidoEm = DateTimeOffset.Now,
+                                    Tocando = true.Equals(SpotifyConta.Campo(pl, "is_playing")),
+                                    Posicao = TimeSpan.FromMilliseconds(Convert.ToDouble(SpotifyConta.Campo(pl, "progress_ms") ?? 0)),
+                                    Duracao = TimeSpan.FromMilliseconds(Convert.ToDouble(SpotifyConta.Campo(item, "duration_ms") ?? 0)) };
+                                var url = SpotifyConta.CapaDe(item);
+                                if (url != urlCapa) { urlCapa = url; capaApi = SpotifyConta.Baixar(url); }
+                                f.Capa = capaApi;
+                                var v = SpotifyConta.VolumeDe(pl); f.Volume = v == null ? (float?)null : v.Value / 100f;
+                                if (string.IsNullOrEmpty(f.Titulo)) f = null;
+                            }
+                            if (f != null && pl != null) {
+                                f.Id = SpotifyConta.Texto(item, "id");
+                                f.Aleatorio = true.Equals(SpotifyConta.Campo(pl, "shuffle_state"));
+                                f.Repetir = SpotifyConta.Texto(pl, "repeat_state") ?? "off";
+                                f.Aparelho = SpotifyConta.Texto(SpotifyConta.Sub(pl, "device"), "name");
+                                if (f.Id != idDe) {
+                                    idDe = f.Id;
+                                    var c = f.Id == null ? null : SpotifyConta.Curtida(f.Id);
+                                    lock (acordar) { curtida = c; curtidaDe = f.Id; }
+                                    fila = f.Id == null ? null : SpotifyConta.Fila();
+                                }
+                                lock (acordar) f.Curtida = curtidaDe == f.Id ? curtida : null;
+                                f.Fila = fila;
+                            }
+                        } catch (Exception e) { Log.Erro(e); }
+                    }
+                    var nova = f == null ? null : f.Titulo + "|" + f.Artista;
+                    if (nova != null && nova != chave) { var t = Trocou; if (chave != null && f.Tocando && t != null) t(f); chave = nova; }
+                    ultima = f;
                     var m = Mudou; if (m != null) m(f);
                 } catch (Exception e) { Log.Erro(e); gerente = null; }
                 acordar.WaitOne(1000);
@@ -88,16 +129,25 @@ namespace MonitorBateria {
         }
 
         // Commands run off the UI thread, then the loop re-reads right away so the HUD reacts at once.
-        static void Comando(Func<GlobalSystemMediaTransportControlsSession, IAsyncOperation<bool>> c) {
-            var s = sessao; if (s == null) return;
+        // Without Spotify open on the PC, the same commands go through the account (playback on another device).
+        static void Comando(Func<GlobalSystemMediaTransportControlsSession, IAsyncOperation<bool>> c, string metodo, string caminho) {
+            var s = sessao;
+            if (s == null && !SpotifyConta.Conectada) return;
+            Executar(() => { if (s != null) Esperar(c(s)); else SpotifyConta.Enviar(metodo, caminho); });
+        }
+        public static void Executar(Action a) {
             ThreadPool.QueueUserWorkItem(delegate {
-                try { Esperar(c(s)); Thread.Sleep(150); acordar.Set(); } catch (Exception e) { Log.Erro(e); }
+                try { a(); Thread.Sleep(150); acordar.Set(); } catch (Exception e) { Log.Erro(e); }
             });
         }
-        public static void Anterior() { Comando(s => s.TrySkipPreviousAsync()); }
-        public static void Alternar() { Comando(s => s.TryTogglePlayPauseAsync()); }
-        public static void Proxima() { Comando(s => s.TrySkipNextAsync()); }
-        public static void Ir(TimeSpan t) { Comando(s => s.TryChangePlaybackPositionAsync(t.Ticks)); }
+        public static void Anterior() { Comando(s => s.TrySkipPreviousAsync(), "POST", "me/player/previous"); }
+        public static void Alternar() { var f = ultima; Comando(s => s.TryTogglePlayPauseAsync(), "PUT", f != null && f.Tocando ? "me/player/pause" : "me/player/play"); }
+        public static void Proxima() { Comando(s => s.TrySkipNextAsync(), "POST", "me/player/next"); }
+        public static void Ir(TimeSpan t) { Comando(s => s.TryChangePlaybackPositionAsync(t.Ticks), "PUT", "me/player/seek?position_ms=" + (long)t.TotalMilliseconds); }
+        public static void Curtir(string id, bool sim) { lock (acordar) { curtida = sim; curtidaDe = id; } Executar(() => SpotifyConta.Curtir(id, sim)); }
+        public static void Aleatorio(bool sim) { Executar(() => SpotifyConta.Enviar("PUT", "me/player/shuffle?state=" + (sim ? "true" : "false"))); }
+        public static void Repetir(string modo) { Executar(() => SpotifyConta.Enviar("PUT", "me/player/repeat?state=" + modo)); }
+        public static string ProximoRepetir(string modo) { return modo == "off" ? "context" : modo == "context" ? "track" : "off"; }
 
         // Dragging fires many changes: one worker applies only the latest, off the UI thread (Core Audio needs MTA).
         static readonly object travaVolume = new object();
@@ -146,6 +196,8 @@ namespace MonitorBateria {
         readonly Ellipse volBolinha = new Ellipse { Width = 9, Height = 9, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden };
         float? volumeAtual; float antesDoMudo = 0.5f; bool volArrastando; DateTime volMexidoEm;
         double? arrastando; // fraction while the user drags the bar
+        readonly TextBlock coracao = new TextBlock(), aleatorio = new TextBlock(), repetir = new TextBlock();
+        readonly Button botaoCoracao, botaoAleatorio, botaoRepetir;
         string capaDe;
         readonly Action aoMudarAltura;
 
@@ -174,6 +226,13 @@ namespace MonitorBateria {
             controles.Children.Add(Botao("", "Faixa anterior", Spotify.Anterior, false));
             controles.Children.Add(Botao(null, "Tocar ou pausar", Spotify.Alternar, true));
             controles.Children.Add(Botao("", "Próxima faixa", Spotify.Proxima, false));
+            botaoCoracao = Icone(coracao, "Curtir", delegate {
+                var f = faixa; if (f == null || f.Id == null || f.Curtida == null) return;
+                f.Curtida = !f.Curtida.Value; Spotify.Curtir(f.Id, f.Curtida.Value); Estados();
+            });
+            botaoAleatorio = Icone(aleatorio, "Aleatório", delegate { var f = faixa; if (f == null) return; f.Aleatorio = !f.Aleatorio; Spotify.Aleatorio(f.Aleatorio); Estados(); });
+            botaoRepetir = Icone(repetir, "Repetir", delegate { var f = faixa; if (f == null) return; f.Repetir = Spotify.ProximoRepetir(f.Repetir); Spotify.Repetir(f.Repetir); Estados(); });
+            aleatorio.Text = "\uE8B1";
             Grid.SetColumn(controles, 2); linha.Children.Add(controles);
             if (compacto) {
                 volBarra.Children.Add(volTrilho); volBarra.Children.Add(volPreenchido); volBarra.Children.Add(volBolinha);
@@ -181,6 +240,7 @@ namespace MonitorBateria {
                 conteudo.Children.Add(volBarra); conteudo.Children.Add(volTexto);
                 volCaixa.Child = conteudo; volBalao.Child = volCaixa; volBalao.PlacementTarget = volIcone;
                 controles.Children.Add(volIcone);
+                controles.Children.Add(botaoCoracao);
                 volIcone.MouseEnter += delegate { AbrirVolume(); };
                 volFechar.Tick += delegate {
                     if (volIcone.IsMouseOver || volCaixa.IsMouseOver || volArrastando) return;
@@ -211,10 +271,16 @@ namespace MonitorBateria {
                 tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 tempo.ColumnDefinitions.Add(new ColumnDefinition());
                 tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                tempo.Children.Add(atual);
+                tempo.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+                tempo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                tempo.Children.Add(botaoAleatorio); botaoAleatorio.Height = 26;
+                Grid.SetColumn(atual, 1); tempo.Children.Add(atual);
                 barra.Margin = new Thickness(8, 0, 8, 0);
-                Grid.SetColumn(barra, 1); tempo.Children.Add(barra);
-                Grid.SetColumn(total, 2); tempo.Children.Add(total);
+                Grid.SetColumn(barra, 2); tempo.Children.Add(barra);
+                Grid.SetColumn(total, 3); tempo.Children.Add(total);
+                Grid.SetColumn(botaoRepetir, 4); tempo.Children.Add(botaoRepetir); botaoRepetir.Height = 26;
+                controles.Children.Add(botaoCoracao);
+                var mais = Botao("\uE712", "Mais opções", () => AbrirMenu(), false); controles.Children.Add(mais);
                 pilha.Children.Add(tempo);
             }
             Tingir(false);
@@ -241,6 +307,7 @@ namespace MonitorBateria {
             relogio.Tick += delegate { if (IsVisible) Desenhar(); };
             relogio.Start();
             Spotify.Mudou += f => Dispatcher.BeginInvoke(new Action(() => Mostrar(f)));
+            MouseRightButtonUp += (s, e) => { AbrirMenu(); e.Handled = true; };
         }
 
         public bool Ativo { get { return Visibility == Visibility.Visible; } }
@@ -254,6 +321,7 @@ namespace MonitorBateria {
             circulo.Fill = texto; tocar.Foreground = claro ? Brushes.White : Brushes.Black;
             bolinha.Fill = texto;
             foreach (var t in setas) t.Foreground = secundario;
+            if (botaoCoracao != null) Estados();
             Escrever();
             volTrilho.Background = trilho.Background; volIcone.Foreground = secundario; volTexto.Foreground = texto;
             volCaixa.Background = claro ? Cores.B("#F3F3F3") : Cores.B("#2B2B2B"); volCaixa.BorderBrush = claro ? Cores.B("#D0D0D0") : Cores.B("#3D3D3D");
@@ -297,6 +365,7 @@ namespace MonitorBateria {
             Escrever();
             if (compacto && !volArrastando && (DateTime.Now - volMexidoEm).TotalSeconds > 2) volumeAtual = f.Volume;
             volIcone.Visibility = compacto && volumeAtual != null ? Visibility.Visible : Visibility.Collapsed;
+            Estados();
             DesenharVolume();
             tocar.Text = f.Tocando ? "" : ""; // pause / solid play
             if (f.Titulo + f.Artista != capaDe) { capaDe = f.Titulo + f.Artista; capa.Background = Imagem(f.Capa) ?? Cores.B("#2A2D35"); }
@@ -322,7 +391,10 @@ namespace MonitorBateria {
             preenchido.Width = Math.Max(0, frac * w);
             bolinha.Margin = new Thickness(Math.Max(0, Math.Min(w - b, frac * w - b / 2)), 0, 0, 0);
             atual.Text = Faixa.Tempo(pos); total.Text = Faixa.Tempo(dur);
-            ToolTip = faixa.Titulo + " · " + faixa.Artista + "\n" + atual.Text + " / " + total.Text;
+            var dica = faixa.Titulo + " · " + faixa.Artista + "\n" + atual.Text + " / " + total.Text;
+            if (faixa.Aparelho != null) dica += "\nTocando em: " + faixa.Aparelho;
+            if (faixa.Fila != null && faixa.Fila.Count > 0) dica += "\n\nA seguir:\n" + string.Join("\n", faixa.Fila);
+            if (!(ToolTip is string) || (string)ToolTip != dica) ToolTip = dica;
         }
 
         Button Botao(string glifo, string dica, Action acao, bool principal) {
@@ -346,6 +418,73 @@ namespace MonitorBateria {
                 b.MouseLeave += delegate { t.Foreground = secundario; };
             }
             return b;
+        }
+
+        Button Icone(TextBlock t, string dica, Action acao) {
+            t.FontFamily = Icones; t.FontSize = compacto ? 12 : 13; t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center;
+            var b = new Button { Content = t, Width = 28, Height = 36, Cursor = Cursors.Hand, ToolTip = dica, Template = SemBorda(), Background = Brushes.Transparent, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetName(b, dica);
+            b.Click += delegate { acao(); };
+            return b;
+        }
+
+        // Heart, shuffle and repeat: only with the account connected (Spotify's own state).
+        void Estados() {
+            var f = faixa; bool conta = f != null && f.Id != null;
+            botaoCoracao.Visibility = conta && f.Curtida != null ? Visibility.Visible : Visibility.Collapsed;
+            botaoAleatorio.Visibility = botaoRepetir.Visibility = conta && !compacto ? Visibility.Visible : Visibility.Collapsed;
+            if (!conta) return;
+            bool curtida = f.Curtida == true;
+            coracao.Text = curtida ? "\uEB52" : "\uEB51"; coracao.Foreground = curtida ? Verde : secundario;
+            botaoCoracao.ToolTip = curtida ? "Remover das Músicas Curtidas" : "Salvar nas Músicas Curtidas";
+            aleatorio.Foreground = f.Aleatorio ? Verde : secundario;
+            repetir.Text = f.Repetir == "track" ? "\uE8ED" : "\uE8EE"; repetir.Foreground = f.Repetir == "off" ? secundario : Verde;
+            botaoRepetir.ToolTip = f.Repetir == "track" ? "Repetindo a música" : f.Repetir == "context" ? "Repetindo a playlist" : "Repetir";
+        }
+
+        // Right click (or the ⋯ button in the panel): shuffle, repeat, where it plays, playlists.
+        void AbrirMenu() {
+            var m = new ContextMenu { PlacementTarget = this, Placement = compacto ? PlacementMode.Top : PlacementMode.MousePoint };
+            var f = faixa;
+            if (!SpotifyConta.Conectada) {
+                m.Items.Add(new MenuItem { Header = "Conecte a conta do Spotify em Personalizar para mais opções", IsEnabled = false });
+            } else {
+                if (!SpotifyConta.Completa) m.Items.Add(new MenuItem { Header = "Reconecte a conta em Personalizar para curtir e ver playlists", IsEnabled = false });
+                if (f != null && f.Id != null) {
+                    var al = new MenuItem { Header = "Aleatório", IsCheckable = true, IsChecked = f.Aleatorio };
+                    al.Click += delegate { f.Aleatorio = !f.Aleatorio; Spotify.Aleatorio(f.Aleatorio); Estados(); };
+                    var rep = new MenuItem { Header = "Repetir: " + (f.Repetir == "track" ? "esta música" : f.Repetir == "context" ? "playlist" : "desligado") };
+                    rep.Click += delegate { f.Repetir = Spotify.ProximoRepetir(f.Repetir); Spotify.Repetir(f.Repetir); Estados(); };
+                    m.Items.Add(al); m.Items.Add(rep); m.Items.Add(new Separator());
+                }
+                m.Items.Add(Submenu("Tocar em", SpotifyConta.Aparelhos, a => a[1], a => a[2] == "1", a => Spotify.Executar(() => SpotifyConta.Transferir(a[0]))));
+                if (SpotifyConta.Completa) m.Items.Add(Submenu("Playlists", SpotifyConta.Playlists, p => p[1], p => false, p => Spotify.Executar(() => SpotifyConta.TocarPlaylist(p[0]))));
+                if (f != null && f.Fila != null && f.Fila.Count > 0) {
+                    m.Items.Add(new Separator()); m.Items.Add(new MenuItem { Header = "A seguir", IsEnabled = false, FontWeight = FontWeights.SemiBold });
+                    foreach (var x in f.Fila) m.Items.Add(new MenuItem { Header = x, IsEnabled = false });
+                }
+            }
+            m.IsOpen = true;
+        }
+
+        // Fills itself off the UI thread so the menu opens at once.
+        MenuItem Submenu(string titulo, Func<List<string[]>> ler, Func<string[], string> nome, Func<string[], bool> marcado, Action<string[]> escolher) {
+            var item = new MenuItem { Header = titulo };
+            item.Items.Add(new MenuItem { Header = "Carregando…", IsEnabled = false });
+            ThreadPool.QueueUserWorkItem(delegate {
+                List<string[]> lista = null;
+                try { lista = ler(); } catch (Exception e) { Log.Erro(e); }
+                Dispatcher.BeginInvoke(new Action(() => {
+                    item.Items.Clear();
+                    if (lista == null || lista.Count == 0) { item.Items.Add(new MenuItem { Header = "Nada encontrado", IsEnabled = false }); return; }
+                    foreach (var x in lista) {
+                        var s = new MenuItem { Header = nome(x), IsChecked = marcado(x) };
+                        var esc = x; s.Click += delegate { escolher(esc); };
+                        item.Items.Add(s);
+                    }
+                }));
+            });
+            return item;
         }
 
         static ControlTemplate SemBorda() {

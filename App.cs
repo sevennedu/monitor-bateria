@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -8,6 +9,7 @@ using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using Draw = System.Drawing;
@@ -17,6 +19,9 @@ namespace MonitorBateria {
         [STAThread]
         static int Main(string[] args) {
             if (args.Contains("--teste")) return Teste.Rodar();
+            int i = Array.IndexOf(args, "--apos"), pid; // started by an update: wait for the old version to exit
+            if (i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out pid))
+                try { Process.GetProcessById(pid).WaitForExit(15000); } catch (ArgumentException) { }
             bool novo; var mutex = new Mutex(true, "MonitorBateria.Instancia", out novo);
             var sinal = new EventWaitHandle(false, EventResetMode.AutoReset, "MonitorBateria.Mostrar");
             if (!novo) { sinal.Set(); return 0; } // already running: ask it to show the panel
@@ -82,6 +87,12 @@ namespace MonitorBateria {
             foreach (var d in dispositivos) { d.Mudou += () => app.Dispatcher.BeginInvoke(new Action(Atualizar)); d.Iniciar(); }
             var bt = new Thread(LacoBluetooth); bt.IsBackground = true; bt.Start();
             Spotify.Iniciar();
+            Spotify.Trocou += f => app.Dispatcher.BeginInvoke(new Action(() => { if (Config.AvisoMusica == 1) AvisoMusica.Mostrar(f); }));
+            Atualizador.Disponivel += () => app.Dispatcher.BeginInvoke(new Action(() => {
+                painel.MostrarAtualizacao();
+                icone.ShowBalloonTip(8000, "Nova versão do Monitor de Bateria", "A versão " + Atualizador.Nova + " está disponível. Abra o painel para atualizar.", Forms.ToolTipIcon.Info);
+            }));
+            Atualizador.Iniciar();
             Atualizar();
             if (abrirPainel) app.Dispatcher.BeginInvoke(new Action(MostrarPainel));
         }
@@ -117,6 +128,7 @@ namespace MonitorBateria {
             icone.Text = dica.Length > 63 ? dica.Substring(0, 63) : dica;
             foreach (var d in dispositivos) {
                 bool carregando = d.Estado == Estado.Carregando || d.Estado == Estado.Carregado;
+                if (d.Visivel && d.Nivel.HasValue && (d.Estado == Estado.Ligado || carregando)) Historico.Registrar(d.Nome, d.Nivel.Value, carregando);
                 if (Config.Aviso > 0 && d.Nivel.HasValue && d.Nivel < Config.Aviso && !carregando && d.Estado != Estado.SemSinal && !avisados.Contains(d)) {
                     avisados.Add(d);
                     icone.ShowBalloonTip(8000, "Bateria fraca", d.Nome + " está com " + d.Nivel + "%. Hora de carregar.", Forms.ToolTipIcon.Warning);
@@ -184,8 +196,9 @@ namespace MonitorBateria {
                 () => Config.Barra = 1 - Config.Barra, aoMudar));
             ajustes.Children.Add(Ajuste("Atualizar o fone a cada", () => Config.Intervalo + " segundos",
                 () => Config.Intervalo = Config.Proximo(Config.Intervalos, Config.Intervalo), aoMudar));
-            ajustes.Children.Add(Ajuste("Volume do Spotify", () => SpotifyConta.Conectada ? "Conta Spotify" : "Mixer do Windows", () => {
-                if (SpotifyConta.Conectada) SpotifyConta.Desconectar();
+            ajustes.Children.Add(Ajuste("Aviso de música nova", () => Config.AvisoMusica == 1 ? "Sim" : "Não", () => Config.AvisoMusica = 1 - Config.AvisoMusica, aoMudar));
+            ajustes.Children.Add(Ajuste("Volume do Spotify", () => !SpotifyConta.Conectada ? "Mixer do Windows" : SpotifyConta.Completa ? "Conta Spotify" : "Reconectar conta", () => {
+                if (SpotifyConta.Completa) SpotifyConta.Desconectar();
                 else { Hide(); new ConectarSpotify(delegate { }).Show(); }
             }, aoMudar));
             ajustes.Children.Add(Ajuste("Cor do painel", () => Config.Temas[Config.Tema],
@@ -200,9 +213,31 @@ namespace MonitorBateria {
             inicio.Unchecked += delegate { Inicializacao.Ativa = false; };
             rodape.Children.Add(inicio);
             var sairBtn = BotaoTexto("Sair", sair); Grid.SetColumn(sairBtn, 1); rodape.Children.Add(sairBtn);
+            novidade.Child = new StackPanel { Children = { novidadeTexto, novidadeBotao } };
+            novidadeBotao.Click += delegate {
+                novidadeBotao.IsEnabled = false; novidadeTexto.Text = "Baixando a versão " + Atualizador.Nova + "…";
+                var t = new Thread(() => {
+                    var erro = Atualizador.Aplicar();
+                    Dispatcher.BeginInvoke(new Action(() => { if (erro == null) sair(); else { novidadeTexto.Text = erro; novidadeBotao.IsEnabled = true; } }));
+                });
+                t.IsBackground = true; t.Start();
+            };
+            corpo.Children.Add(novidade);
             corpo.Children.Add(rodape);
             Content = raiz;
             Atualizar();
+        }
+
+        readonly Border novidade = new Border { Visibility = Visibility.Collapsed, CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10, 14, 12), Margin = new Thickness(0, 6, 0, 0),
+            Background = Cores.B("#14321F"), BorderBrush = Cores.B("#1F6B3A"), BorderThickness = new Thickness(1) };
+        readonly TextBlock novidadeTexto = new TextBlock { FontSize = 12.5, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
+        readonly Button novidadeBotao = new Button { Content = "Atualizar agora", Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(12, 5, 12, 5), HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Cores.B("#1ED760"), Foreground = Brushes.Black, BorderThickness = new Thickness(0), Cursor = Cursors.Hand };
+
+        public void MostrarAtualizacao() {
+            novidadeTexto.Text = "Versão " + Atualizador.Nova + " disponível (" + Math.Round(Atualizador.Tamanho / 1024.0) + " KB, do GitHub sevennedu/monitor-bateria). Você está na " + Atualizador.Versao + ".";
+            novidade.Visibility = Visibility.Visible;
+            if (IsVisible) Dispatcher.BeginInvoke(new Action(Posicionar));
         }
 
         void AplicarTema() {
@@ -268,6 +303,9 @@ namespace MonitorBateria {
             var status = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0) };
             status.Children.Add(new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(ativo ? Cores.Hex("#34D399") : Cores.Hex("#6B7280")), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
             string extra = d.Estado == Estado.Dormindo && d.Nivel.HasValue ? " · último " + d.Nivel + "%" : "";
+            var historico = Historico.Ultimas(d.Nome, TimeSpan.FromHours(48));
+            var resta = ativo && d.Estado == Estado.Ligado ? Historico.HorasRestantes(historico) : null;
+            if (resta != null) extra += " · dura " + Historico.Duracao(resta.Value);
             status.Children.Add(new TextBlock { Text = Cores.Texto(d.Estado) + extra, FontSize = 12, Foreground = Cores.B("#8B93A1") });
             textos.Children.Add(status);
             Grid.SetColumn(textos, 1); g.Children.Add(textos);
@@ -286,6 +324,22 @@ namespace MonitorBateria {
                 trilho.Children.Add(cheio);
             }
             Grid.SetRow(trilho, 1); Grid.SetColumnSpan(trilho, 3); g.Children.Add(trilho);
+            var dia = historico.Where(p => p.Em >= DateTime.Now.AddHours(-24)).ToList();
+            if (dia.Count >= 2) { // last 24 h
+                g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var grafico = new Grid { Height = 30, Margin = new Thickness(0, 10, 0, 0), ToolTip = "Bateria nas últimas 24 horas", Background = Brushes.Transparent };
+                var linha = new Polyline { Stroke = new SolidColorBrush(Color.FromArgb(200, cor.R, cor.G, cor.B)), StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round };
+                grafico.Children.Add(linha);
+                var legenda = new TextBlock { Text = "24 h", FontSize = 10, Foreground = Cores.B("#6B7280"), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+                grafico.Children.Add(legenda);
+                grafico.SizeChanged += (s, e) => {
+                    var pts = new PointCollection(); var inicio = DateTime.Now.AddHours(-24);
+                    foreach (var p in dia) pts.Add(new Point((p.Em - inicio).TotalHours / 24 * e.NewSize.Width, (1 - p.Nivel / 100.0) * (e.NewSize.Height - 2) + 1));
+                    pts.Add(new Point(e.NewSize.Width, pts[pts.Count - 1].Y));
+                    linha.Points = pts;
+                };
+                Grid.SetRow(grafico, 2); Grid.SetColumnSpan(grafico, 3); g.Children.Add(grafico);
+            }
             card.Child = g;
             return card;
         }
@@ -358,6 +412,14 @@ namespace MonitorBateria {
                 Certo(Faixa.Tempo(TimeSpan.FromSeconds(271)) == "4:31" && Faixa.Tempo(TimeSpan.FromSeconds(3725)) == "1:02:05", "formato do tempo");
                 Certo(SpotifyConta.VolumeDe("{\"device\":{\"id\":\"x\",\"volume_percent\":37},\"is_playing\":true}") == 37, "volume da api");
                 Certo(SpotifyConta.VolumeDe("{\"device\":{\"volume_percent\":null}}") == null && SpotifyConta.VolumeDe("") == null, "api sem volume");
+                var h0 = DateTime.Now.AddHours(-4);
+                var desc = new List<Historico.Ponto> { new Historico.Ponto { Em = h0.AddHours(-1), Nivel = 30, Carregando = true }, new Historico.Ponto { Em = h0, Nivel = 100 },
+                    new Historico.Ponto { Em = h0.AddHours(2), Nivel = 91 }, new Historico.Ponto { Em = h0.AddHours(3), Nivel = 92 }, new Historico.Ponto { Em = h0.AddHours(4), Nivel = 80 } };
+                Certo(Math.Abs(Historico.HorasRestantes(desc).Value - 16) < 0.01, "estimativa da bateria");
+                desc.Add(new Historico.Ponto { Em = DateTime.Now, Nivel = 81, Carregando = true });
+                Certo(Historico.HorasRestantes(desc) == null, "sem estimativa carregando");
+                Certo(Atualizador.MaisNova("v1.10.0", "1.9.0") && !Atualizador.MaisNova("v1.9.0", "1.9.0") && !Atualizador.MaisNova("lixo", "1.9.0"), "comparar versões");
+                Certo(Spotify.ProximoRepetir("off") == "context" && Spotify.ProximoRepetir("track") == "off", "ciclo do repetir");
                 var m = new MouseAttackShark();
                 Certo(!m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x64 }, 5) && m.Nivel == null, "mouse ignora 100% falso");
                 m.Interpretar(new byte[] { 0x03, 0x55, 0x40, 0x01, 0x39 }, 5);

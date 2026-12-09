@@ -10,6 +10,12 @@ Mostra a bateria de mouses, fones e teclados sem fio (2.4G e Bluetooth) na barra
 - Inicia com o Windows (opcional)
 - Leve: um único `.exe` de ~45 KB, sem instalar nada além dele
 
+### Novidades da 1.9
+- Com a conta do Spotify conectada: ♥ para curtir, aleatório e repetir, o player mostra o que toca em qualquer aparelho (celular, TV, Echo), e o botão direito no player abre o menu com *Tocar em* (trocar o aparelho), *Playlists* e as próximas músicas da fila (também na dica ao passar o mouse).
+- Aviso discreto com a capa quando a música troca (desligável em Personalizar).
+- Histórico da bateria: gráfico das últimas 24 h em cada dispositivo e a estimativa de quanto a carga ainda dura.
+- Atualização automática: o painel avisa quando sai uma versão nova no GitHub e atualiza com um clique.
+
 ## Dispositivos suportados
 
 Não existe um padrão único: cada marca de receptor 2.4G usa o seu próprio protocolo. O programa reconhece sozinho o que estiver conectado e só mostra os aparelhos que encontrar.
@@ -51,6 +57,7 @@ Ele compila, roda o autoteste (`MonitorBateria.exe --teste`), instala em `%LOCAL
 - `Bluetooth.cs` – bateria de aparelhos Bluetooth informada pelo Windows
 - `Spotify.cs` – mini player do Spotify pela sessão de mídia do Windows (sem login)
 - `Volume.cs` – volume do Spotify no mixer do Windows
+- `Extras.cs` – aviso de música nova, histórico da bateria e atualização automática
 - `SpotifyConta.cs` – login no Spotify (OAuth PKCE) e volume pela API
 - `Hid.cs` – acesso aos receptores USB (HID) pela API do Windows
 - `Config.cs` – configurações (`config.ini`) e registro de erros (`erros.log`), salvos ao lado do `.exe`

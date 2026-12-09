@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -20,11 +21,12 @@ namespace MonitorBateria {
     static class SpotifyConta {
         public const int Porta = 43821;
         public const string Retorno = "http://127.0.0.1:43821/callback";
-        const string Escopos = "user-read-playback-state user-modify-playback-state";
+        const string Escopos = "user-read-playback-state user-modify-playback-state user-library-read user-library-modify playlist-read-private";
+        public const string Api = "https://api.spotify.com/v1/";
         static readonly object trava = new object();
-        static string clientId, renovacao, acesso;
+        static string clientId, renovacao, acesso, escopo = "";
         static DateTime expiraEm, lidoEm;
-        static int? volumeLido;
+        static Dictionary<string, object> player;
         static bool carregado;
 
         // csc builds carry no target-framework stamp, so .NET falls back to old TLS that Spotify refuses.
@@ -36,6 +38,9 @@ namespace MonitorBateria {
         // Tokens are encrypted for this Windows user (DPAPI) next to the exe.
         static string Arquivo { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "spotify.dat"); } }
 
+        public static string ClientId { get { lock (trava) { Carregar(); return clientId; } } }
+        // Logins from before 1.9 lack the library and playlist permissions.
+        public static bool Completa { get { lock (trava) { Carregar(); return renovacao != null && escopo.Contains("playlist-read-private"); } } }
         public static bool Conectada { get { lock (trava) { Carregar(); return renovacao != null; } } }
 
         static void Carregar() {
@@ -43,16 +48,16 @@ namespace MonitorBateria {
             try {
                 if (!File.Exists(Arquivo)) return;
                 var t = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Arquivo), null, DataProtectionScope.CurrentUser)).Split('\n');
-                if (t.Length == 2) { clientId = t[0]; renovacao = t[1]; }
+                if (t.Length >= 2) { clientId = t[0]; renovacao = t[1]; escopo = t.Length > 2 ? t[2] : ""; }
             } catch (Exception e) { Log.Erro(e); }
         }
 
         static void Salvar() {
-            File.WriteAllBytes(Arquivo, ProtectedData.Protect(Encoding.UTF8.GetBytes(clientId + "\n" + renovacao), null, DataProtectionScope.CurrentUser));
+            File.WriteAllBytes(Arquivo, ProtectedData.Protect(Encoding.UTF8.GetBytes(clientId + "\n" + renovacao + "\n" + escopo), null, DataProtectionScope.CurrentUser));
         }
 
         public static void Desconectar() {
-            lock (trava) { clientId = renovacao = acesso = null; volumeLido = null; }
+            lock (trava) { clientId = renovacao = acesso = null; player = null; }
             try { File.Delete(Arquivo); } catch (Exception e) { Log.Erro(e); }
         }
 
@@ -118,6 +123,7 @@ namespace MonitorBateria {
             acesso = (string)t["access_token"];
             expiraEm = DateTime.UtcNow.AddSeconds(Convert.ToInt32(t["expires_in"]) - 60);
             object r; if (t.TryGetValue("refresh_token", out r) && r is string) renovacao = (string)r; // Spotify may rotate it
+            if (t.TryGetValue("scope", out r) && r is string) escopo = (string)r;
         }
 
         static string Acesso() {
@@ -136,13 +142,16 @@ namespace MonitorBateria {
         }
 
         // Status code and body; a 401 drops the cached token and tries once more.
-        static string Pedir(string metodo, string url, out HttpStatusCode codigo) {
+        static string Pedir(string metodo, string url, out HttpStatusCode codigo, string json = null) {
             for (int tentativa = 0; ; tentativa++) {
                 codigo = 0;
                 var token = Acesso(); if (token == null) return null;
                 var req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = metodo; req.Timeout = 8000; req.Headers["Authorization"] = "Bearer " + token;
-                if (metodo == "PUT") req.ContentLength = 0;
+                if (metodo != "GET") {
+                    var b = Encoding.UTF8.GetBytes(json ?? ""); req.ContentType = "application/json"; req.ContentLength = b.Length;
+                    if (b.Length > 0) using (var s = req.GetRequestStream()) s.Write(b, 0, b.Length);
+                }
                 try {
                     using (var resp = (HttpWebResponse)req.GetResponse()) using (var l = new StreamReader(resp.GetResponseStream())) { codigo = resp.StatusCode; return l.ReadToEnd(); }
                 } catch (WebException e) {
@@ -154,28 +163,81 @@ namespace MonitorBateria {
             }
         }
 
-        // Read at most every 2 s (the HUD polls every second); null = no active Spotify device.
-        public static int? Volume() {
-            lock (trava) if ((DateTime.UtcNow - lidoEm).TotalSeconds < 2) return volumeLido;
-            HttpStatusCode codigo;
-            var corpo = Pedir("GET", "https://api.spotify.com/v1/me/player", out codigo);
-            int? v = codigo == HttpStatusCode.OK ? VolumeDe(corpo) : null;
-            lock (trava) { volumeLido = v; lidoEm = DateTime.UtcNow; }
-            return v;
+        // Playback state, read at most every 2 s (the HUD polls every second); null = no active Spotify device.
+        public static Dictionary<string, object> Player() {
+            lock (trava) if ((DateTime.UtcNow - lidoEm).TotalSeconds < 2) return player;
+            var d = Ler("me/player");
+            lock (trava) { player = d; lidoEm = DateTime.UtcNow; }
+            return d;
+        }
+        public static int? Volume() { return VolumeDe(Player()); }
+
+        public static int? VolumeDe(string json) { return VolumeDe(Json(json) as Dictionary<string, object>); }
+        public static int? VolumeDe(Dictionary<string, object> d) { var v = Campo(Sub(d, "device"), "volume_percent"); return v == null ? (int?)null : Convert.ToInt32(v); }
+
+        static object Json(string s) { return string.IsNullOrEmpty(s) ? null : new JavaScriptSerializer().DeserializeObject(s); }
+        public static object Campo(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
+        public static Dictionary<string, object> Sub(Dictionary<string, object> d, string k) { return Campo(d, k) as Dictionary<string, object>; }
+        public static string Texto(Dictionary<string, object> d, string k) { return Campo(d, k) as string; }
+        public static IEnumerable<Dictionary<string, object>> Lista(Dictionary<string, object> d, string k) {
+            var a = Campo(d, k) as object[]; if (a == null) yield break;
+            foreach (var x in a) { var i = x as Dictionary<string, object>; if (i != null) yield return i; }
+        }
+        public static string Artistas(Dictionary<string, object> item) {
+            var n = Lista(item, "artists").Select(a => Texto(a, "name")).Where(x => x != null).ToArray();
+            return n.Length > 0 ? string.Join(", ", n) : Texto(Sub(item, "show"), "name") ?? "";
+        }
+        public static string CapaDe(Dictionary<string, object> item) {
+            var imgs = Lista(Sub(item, "album") ?? item, "images").ToList(); // widest first
+            return imgs.Count == 0 ? null : Texto(imgs[Math.Min(1, imgs.Count - 1)], "url");
         }
 
-        public static int? VolumeDe(string json) {
-            if (string.IsNullOrEmpty(json)) return null;
-            var d = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
-            object disp, v;
-            if (d == null || !d.TryGetValue("device", out disp) || !(disp is Dictionary<string, object>)) return null;
-            if (!((Dictionary<string, object>)disp).TryGetValue("volume_percent", out v) || v == null) return null;
-            return Convert.ToInt32(v);
+        static Dictionary<string, object> Ler(string caminho) {
+            HttpStatusCode codigo;
+            var corpo = Pedir("GET", Api + caminho, out codigo);
+            return codigo == HttpStatusCode.OK ? Json(corpo) as Dictionary<string, object> : null;
+        }
+
+        // A command; the next Player() reads fresh state so the HUD shows the result.
+        public static void Enviar(string metodo, string caminho, string json = null) {
+            HttpStatusCode codigo; Pedir(metodo, Api + caminho, out codigo, json);
+            if (codigo == HttpStatusCode.Forbidden) Log.Erro("Spotify recusou " + metodo + " " + caminho + " (Premium ou permissão faltando)");
+            lock (trava) lidoEm = DateTime.MinValue;
+        }
+
+        public static bool? Curtida(string id) {
+            if (!Completa) return null;
+            HttpStatusCode codigo;
+            var r = Json(Pedir("GET", Api + "me/library/contains?uris=" + Uri.EscapeDataString("spotify:track:" + id), out codigo)) as object[];
+            return r != null && r.Length == 1 && r[0] is bool ? (bool)r[0] : (bool?)null;
+        }
+        public static void Curtir(string id, bool sim) { Enviar(sim ? "PUT" : "DELETE", "me/library?uris=" + Uri.EscapeDataString("spotify:track:" + id)); }
+
+        // {id, name, active}
+        public static List<string[]> Aparelhos() {
+            return Lista(Ler("me/player/devices"), "devices").Select(d => new[] { Texto(d, "id"), Texto(d, "name"), true.Equals(Campo(d, "is_active")) ? "1" : "" })
+                .Where(d => d[0] != null).ToList();
+        }
+        public static void Transferir(string id) { Enviar("PUT", "me/player", "{\"device_ids\":[\"" + id + "\"],\"play\":true}"); }
+
+        public static List<string> Fila() {
+            return Lista(Ler("me/player/queue"), "queue").Take(4).Select(i => Texto(i, "name") + " · " + Artistas(i)).ToList();
+        }
+
+        // {uri, name}
+        public static List<string[]> Playlists() {
+            return Lista(Ler("me/playlists?limit=30"), "items").Select(p => new[] { Texto(p, "uri"), Texto(p, "name") }).Where(p => p[0] != null).ToList();
+        }
+        public static void TocarPlaylist(string uri) { Enviar("PUT", "me/player/play", "{\"context_uri\":\"" + uri + "\"}"); }
+
+        public static byte[] Baixar(string url) {
+            if (url == null) return null;
+            try { using (var w = new WebClient()) return w.DownloadData(url); } catch (Exception e) { Log.Erro(e); return null; }
         }
 
         public static void DefinirVolume(int pct) {
             pct = Math.Max(0, Math.Min(100, pct));
-            lock (trava) { volumeLido = pct; lidoEm = DateTime.UtcNow; }
+            lock (trava) { var d = Sub(player, "device"); if (d != null) d["volume_percent"] = pct; lidoEm = DateTime.UtcNow; }
             HttpStatusCode codigo;
             Pedir("PUT", "https://api.spotify.com/v1/me/player/volume?volume_percent=" + pct, out codigo);
             if (codigo == HttpStatusCode.Forbidden) Log.Erro("Spotify: mudar o volume pela API exige conta Premium");
@@ -202,7 +264,7 @@ namespace MonitorBateria {
             p.Children.Add(Texto("Redirect URI", 12));
             p.Children.Add(Campo(SpotifyConta.Retorno, true));
             p.Children.Add(Texto("Client ID", 10));
-            var id = Campo("", false); p.Children.Add(id);
+            var id = Campo(SpotifyConta.ClientId ?? "", false); p.Children.Add(id);
             var aviso = Texto("", 10); aviso.Foreground = Cores.B("#FBBF24"); p.Children.Add(aviso);
             var conectar = Botao("Conectar", true); conectar.Margin = new Thickness(0, 12, 0, 0); p.Children.Add(conectar);
             conectar.Click += delegate {

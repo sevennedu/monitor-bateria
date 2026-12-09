@@ -8,7 +8,7 @@ namespace MonitorBateria {
         public static readonly int[] Intervalos = { 15, 30, 60 };
         public static readonly string[] Temas = { "Grafite", "Meia-noite", "Ameixa" };
 
-        public static int Aviso = 20, Intervalo = 30, Tema = 0, Barra = 1;
+        public static int Aviso = 20, Intervalo = 30, Tema = 0, Barra = 1, AvisoMusica = 1;
 
         static string Arquivo { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.ini"); } }
 
@@ -22,13 +22,14 @@ namespace MonitorBateria {
                     if (p[0] == "aviso" && Array.IndexOf(Avisos, v) >= 0) Aviso = v;
                     if (p[0] == "intervalo" && Array.IndexOf(Intervalos, v) >= 0) Intervalo = v;
                     if (p[0] == "barra" && (v == 0 || v == 1)) Barra = v;
+                    if (p[0] == "musica" && (v == 0 || v == 1)) AvisoMusica = v;
                     if (p[0] == "tema" && v >= 0 && v < Temas.Length) Tema = v;
                 }
             } catch (Exception e) { Log.Erro(e); }
         }
 
         public static void Salvar() {
-            try { File.WriteAllLines(Arquivo, new[] { "aviso=" + Aviso, "intervalo=" + Intervalo, "tema=" + Tema, "barra=" + Barra }); }
+            try { File.WriteAllLines(Arquivo, new[] { "aviso=" + Aviso, "intervalo=" + Intervalo, "tema=" + Tema, "barra=" + Barra, "musica=" + AvisoMusica }); }
             catch (Exception e) { Log.Erro(e); }
         }
 
